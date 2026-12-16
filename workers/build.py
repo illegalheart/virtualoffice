@@ -57,9 +57,9 @@ function applyResult(result,op='state'){
     ("async function start(){",
      """let liveSocket,liveRetry=1000
 function connectLive(){
- try{liveSocket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws')}catch{setTimeout(connectLive,liveRetry);return}
+ try{liveSocket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?compact=1')}catch{setTimeout(connectLive,liveRetry);return}
  liveSocket.onopen=()=>{liveRetry=1000}
- liveSocket.onmessage=e=>{try{let m=JSON.parse(e.data);if(m.type==='state')applyResult(m.state)}catch{}}
+ liveSocket.onmessage=e=>{try{let m=JSON.parse(e.data);if(m.type==='state')applyResult(m.state);else if(m.type==='presence')applyPresence(m)}catch{}}
  liveSocket.onclose=()=>{$('live').textContent='接続を再試行中';setTimeout(connectLive,liveRetry);liveRetry=Math.min(liveRetry*2,30000)}
  liveSocket.onerror=()=>{try{liveSocket.close()}catch{}}
 }

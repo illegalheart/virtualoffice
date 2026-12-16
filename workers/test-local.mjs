@@ -218,7 +218,9 @@ eq("WS master sees member online", masterWS.ws.lastState().people[1].auto !== 8,
 
 // グループチャット送信がプッシュされる
 cookie = memberCookie;
+const beforeGroup = masterWS.ws.sent.length;
 r = await api("group", { group: 1, text: "プッシュ確認" });
+eq("other group receives no packet", masterWS.ws.sent.length, beforeGroup);
 const pushedGroup = memberWS.ws.lastState().groupMessages.at(-1);
 eq("group msg pushed to sender", pushedGroup.body, "プッシュ確認");
 // 編集: 編集済みフラグ付きでプッシュ
@@ -249,6 +251,41 @@ eq("DM edit pushed+marked", [editedDm.body, editedDm.edited > 0], ["DMテスト�
 r = await api("deleteMessage", { id: dm.id });
 let deletedDm = masterWS.ws.lastState().messages.find((m) => m.id === dm.id);
 eq("DM delete tombstone pushed", [deletedDm.body, deletedDm.deleted], ["", 1]);
+
+// Compare a cold periodic update with a full state push for a 40-seat group.
+{
+  const { office: floor, sockets: clients } = makeOffice();
+  floor.data.people = Array.from({length:40}, (_,id) => ({id, g:0, seat:id, name:"test"+id}));
+  for (let uid=0;uid<40;uid++) {
+    const ws = new FakeWS();
+    ws.serializeAttachment({uid,compact:true,exp:Date.now()+60000});
+    clients.push(ws);
+  }
+  const query=floor.all.bind(floor);
+  let historyReads=0;
+  floor.all=(sql,...args)=>{
+    if (/FROM (group_chat|messages) /.test(sql)) historyReads++;
+    return query(sql,...args);
+  };
+  await floor.alarm();
+  eq("cold tick: no chat history queries",historyReads,0);
+  eq("40 clients receive only presence",clients.every(ws=>{
+    const msg=JSON.parse(ws.sent[0]);
+    return msg.type==="presence" && msg.presence.length===40 && !msg.state &&
+      msg.presence.every(p=>p.auto===0 && !("contacts" in p));
+  }),true);
+  floor.broadcast();
+  eq("40 inboxes, one shared group query",historyReads,41);
+  floor.broadcast();
+  eq("unchanged histories reused",historyReads,41);
+  floor.history.clear();
+  await floor.alarm();
+  eq("no history reload after cache loss",historyReads,41);
+  clients[0].att.exp=Date.now()-1;
+  await floor.alarm();
+  eq("compact socket subject to session expiry",clients[0].closed,true);
+  eq("legacy clients still receive full state",masterWS.ws.lastState().uid,0);
+}
 
 // ping/pong と切断
 office.webSocketMessage(memberWS.ws, "ping");

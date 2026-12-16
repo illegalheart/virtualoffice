@@ -53,3 +53,17 @@ function go(i){
  if(stage&&target)centerFloor(stage,parseFloat(target.style.left)/100,parseFloat(target.style.top)/100)
  if(!target&&dest&&visible(x))openSpot(dest[2])
 }
+
+// Merge only into the last confirmed response, never into an unsaved form.
+function applyPresence(m){
+ if(m.uid!==uid||!raw||inFlight)return
+ const last=JSON.parse(raw)
+ if(last.people.length!==m.presence.length||last.people.some((p,i)=>p.id!==m.presence[i].id)){
+  update().catch(()=>{})
+  return
+ }
+ last.people.forEach((p,i)=>Object.assign(p,m.presence[i]))
+ last.source=m.source
+ last.dmReady=m.dmReady
+ applyResult(last)
+}

@@ -98,6 +98,7 @@ export class Office {
     this.sources = new Map();
     this.chatTokens = new Map();
     this.lastCleanup = 0;
+    this.history = new Map();
     // OAuth設定 (Worker secret から。元 config.json 相当)
     const cfg = {};
     for (const p of Object.keys(providers)) {
@@ -220,28 +221,39 @@ export class Office {
   }
 
   // 1人分の状態表示データ (ポーリング応答とWebSocketプッシュで共用)
-  stateFor(uid) {
+  // Bounded per-object cache. SQLite remains authoritative after hibernation.
+  recent(key, query, ...args) {
+    if (!this.history.has(key)) {
+      if (this.history.size >= 64) this.history.delete(this.history.keys().next().value);
+      this.history.set(key, this.all(query, ...args).reverse());
+    }
+    return this.history.get(key);
+  }
+
+  presence(now, sockets) {
+    const online = new Set(sockets.map(ws => ws.deserializeAttachment()?.uid));
+    const today = day();
+    return this.data.people.map(y => ({
+      id: y.id, mode: y.day === today ? y.mode : -1,
+      auto: online.has(y.id) || now - this.seen.get(y.id) < 15000 ? this.sources.get(y.id)?.auto ?? 0 : 8,
+      until: y.until && y.until > now ? y.until : 0
+    }));
+  }
+
+  stateFor(uid, presence, directory) {
     const now = Date.now(), cur = this.data, me = cur.people[uid];
-    const role = this.roleOf(uid), manager = role === "master" || role === "admin";
-    const roles = new Map(this.all("SELECT * FROM office_roles").map((r) => [r.uid, r.role]));
-    const onlineUids = new Set(
-      this.ctx.getWebSockets().map((ws) => ws.deserializeAttachment()?.uid));
-    const people = cur.people.map((y) => {
-      const source = this.sources.get(y.id);
-      const online = onlineUids.has(y.id) || now - this.seen.get(y.id) < 15000;
+    const roles = directory || new Map(this.all("SELECT * FROM office_roles").map(r => [r.uid, r.role]));
+    const role = roles.get(uid) || "member", manager = role === "master" || role === "admin";
+    presence ??= this.presence(now, this.ctx.getWebSockets());
+    const people = cur.people.map((y, index) => {
       return {
         ...y, role: roles.get(y.id) || "member", suggest: undefined,
         contacts: y.id === uid ? y.contacts : undefined,
-        mode: y.day === day() ? y.mode : -1,
-        auto: !online ? 8 : source?.auto ?? 0,
-        fav: y.id === uid ? y.fav : [],
-        ...(y.until && y.until <= now
-          ? { note: "", until: 0, place: ["出張中", "外出中"].includes(y.place) ? "未設定" : y.place }
-          : {}),
+        ...presence[index],
       };
     });
-    const messages = this.all("SELECT * FROM messages WHERE src=? OR dst=? ORDER BY id DESC LIMIT 100", uid, uid).reverse();
-    const groupMessages = this.all("SELECT id,src,body,t,edited,deleted FROM group_chat WHERE g=? ORDER BY id DESC LIMIT 100", me.g).reverse();
+    const messages = this.recent("dm:"+uid, "SELECT * FROM messages WHERE src=? OR dst=? ORDER BY id DESC LIMIT 100", uid, uid);
+    const groupMessages = this.recent("group:"+me.g, "SELECT id,src,body,t,edited,deleted FROM group_chat WHERE g=? ORDER BY id DESC LIMIT 100", me.g);
     return {
       uid, people, dmReady: this.chatTokens.get(uid)?.exp > now, suggest: me.suggest,
       groupMessages, names: cur.names, themes: cur.themes, sizes: cur.sizes || cur.names.map(() => 1),
@@ -253,12 +265,24 @@ export class Office {
   }
 
   // 接続中の全員へ最新状態をプッシュ (受信者ごとに内容が違うので個別生成)
-  broadcast() {
-    for (const ws of this.ctx.getWebSockets()) {
+  broadcast(audience = null, tick = false) {
+    const sockets = this.ctx.getWebSockets(), now = Date.now();
+    const presence = this.presence(now, sockets);
+    let directory;
+    for (const ws of sockets) {
       const att = ws.deserializeAttachment(), uid = att?.uid;
       if (uid === undefined || !this.data.people[uid]) continue;
       if (att.exp && att.exp < Date.now()) { try { ws.close(1000, "session expired"); } catch {} continue; }
-      try { ws.send(JSON.stringify({ type: "state", state: this.stateFor(uid) })); }
+      if (audience && !audience(uid)) continue;
+      try {
+        if (tick && att.compact) {
+          ws.send(JSON.stringify({type:"presence", uid, presence,
+            source:this.sources.get(uid)?.p || "", dmReady:this.chatTokens.get(uid)?.exp > now}));
+        } else {
+          directory ??= new Map(this.all("SELECT * FROM office_roles").map(r => [r.uid, r.role]));
+          ws.send(JSON.stringify({type:"state", state:this.stateFor(uid, presence, directory)}));
+        }
+      }
       catch { try { ws.close(); } catch {} }
     }
   }
@@ -266,7 +290,7 @@ export class Office {
   // 1分ごとの定期処理: 在席同期refresh・期限切れ掃除・時刻経過による表示変化の反映
   async alarm() {
     this.cleanup(Date.now());
-    this.broadcast();
+    this.broadcast(null, true);
     if (this.ctx.getWebSockets().length)
       await this.ctx.storage.setAlarm(Date.now() + 60000);
   }
@@ -325,7 +349,7 @@ export class Office {
         if (!x) return json({ error: "ログインしてください" }, 401);
         const pair = new WebSocketPair();
         this.ctx.acceptWebSocket(pair[1]);
-        pair[1].serializeAttachment({ uid, exp: sess.exp });
+        pair[1].serializeAttachment({ uid, exp: sess.exp, compact:url.searchParams.get("compact")==="1" });
         this.seen.set(uid, now);
         await this.ensureAlarm();
         this.broadcast(); // 本人の初期状態 + 他の人へのオンライン通知を兼ねる
@@ -601,6 +625,7 @@ export class Office {
         x.focusEnd = n ? now + 60000 * n : 0;
         this.persist();
       }
+      let audience = null;
       if (op === "group") {
         check(b.group === x.g, "所属グループが変わりました。開き直してください");
         const text2 = str(b.text, 500);
@@ -608,24 +633,29 @@ export class Office {
         this.throttle("group" + uid, 40, 60000);
         this.run("INSERT INTO group_chat(g,src,body,t) VALUES(?,?,?,?)", x.g, uid, text2, now);
         this.run("DELETE FROM group_chat WHERE g=? AND id NOT IN (SELECT id FROM group_chat WHERE g=? ORDER BY id DESC LIMIT 100)", x.g, x.g);
+        this.history.delete("group:"+x.g);
+        audience = id => data.people[id].g === x.g;
       }
       if (op === "send") {
         const y = data.people[b.to], msg = str(b.text, 500);
         check(y && y !== x && msg && ["chat", "note", "poke", "wave", "reply"].includes(b.kind));
         this.throttle("msg" + uid, 40, 60000);
         if (["poke", "wave"].includes(b.kind)) {
-          check(!(y.focusEnd > now) && now - this.seen.get(y.id) < 15000 && y.pref !== "集中中" &&
+          check(!(y.focusEnd > now) && (now - this.seen.get(y.id) < 15000 || this.ctx.getWebSockets().some(ws=>ws.deserializeAttachment()?.uid===y.id)) && y.pref !== "集中中" &&
             y.place !== "休暇" && ![2, 4, 6, 8, 9].includes(y.mode < 0 ? this.sources.get(y.id)?.auto : y.mode),
             "現在は声かけできません");
           if (b.kind === "poke") this.throttle("poke" + uid + ":" + y.id, 1, 300000);
         }
         this.run("INSERT INTO messages(src,dst,kind,body,t) VALUES(?,?,?,?,?)", uid, y.id, b.kind, msg, now);
+        this.history.delete("dm:"+uid);
+        this.history.delete("dm:"+y.id);
+        audience = id => id === uid || id === y.id;
       }
 
       if (["editMessage", "deleteMessage", "editGroup", "deleteGroup"].includes(op)) {
         const table = op.endsWith("Group") ? "group_chat" : "messages";
         check(Number.isInteger(b.id) && b.id > 0);
-        const m = this.one(`SELECT src,deleted FROM ${table} WHERE id=?`, b.id);
+        const m = this.one(`SELECT src,deleted,${table === "messages" ? "dst" : "g"} FROM ${table} WHERE id=?`, b.id);
         check(m && m.src === uid && !m.deleted, "自分のメッセージだけ編集・削除できます");
         this.throttle("edit" + uid, 40, 60000);
         if (op.startsWith("edit")) {
@@ -636,8 +666,16 @@ export class Office {
           // 本文は消し、削除された跡だけ残す
           this.run(`UPDATE ${table} SET body='',deleted=1 WHERE id=?`, b.id);
         }
+        if (table === "messages") {
+          this.history.delete("dm:"+uid);
+          this.history.delete("dm:"+m.dst);
+          audience = id => id === uid || id === m.dst;
+        } else {
+          this.history.delete("group:"+m.g);
+          audience = id => data.people[id].g === m.g;
+        }
       }
-      if (op !== "state") this.broadcast();
+      if (op !== "state") this.broadcast(audience);
       return json(this.stateFor(uid));
     } catch (e) {
       return json({ error: /^[ぁ-龥]/.test(e.message || "") ? e.message : "処理できませんでした。設定と入力を確認してください" }, 400);
@@ -739,7 +777,7 @@ export default {
       const img = await env.IMAGES.get("virtualoffice-" + path.slice(1), "arrayBuffer");
       if (!img) return new Response("not found", { status: 404, headers: base });
       return new Response(img, {
-        headers: { ...base, "Content-Type": "image/png", "Cache-Control": "public, max-age=300" },
+        headers: { ...base, "Content-Type": "image/png", "Cache-Control": "private, max-age=86400" },
       });
     }
     if (path === "/api" || path === "/ws" || path.startsWith("/callback/")) {
