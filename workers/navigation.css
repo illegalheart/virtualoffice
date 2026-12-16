@@ -7,3 +7,8 @@
 #stage.large .person:is(.active,:hover,:focus){z-index:450!important}
 #stage.large .person:is(.active,:hover,:focus) .bubble{box-shadow:0 0 0 2px #16a89d,0 3px 8px #18346033}
 #stage.large .zoneLabel{max-width:98%;left:1%!important;justify-content:center;padding:2px 4px!important;font-size:clamp(6px,1.28cqw,13px)!important}
+#stage.large .edgeLeft .bubble{left:-1cqw;transform:none;max-width:48cqw;white-space:normal}
+#stage.large .edgeLeft .bubble:after{left:2.3cqw}
+#stage.large .edgeRight .bubble{left:auto;right:-1cqw;transform:none;max-width:48cqw;white-space:normal}
+#stage.large .edgeRight .bubble:after{left:auto;right:2.3cqw}
+#stage.large .bubble b{overflow-wrap:anywhere}

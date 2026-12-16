@@ -22,6 +22,14 @@ function mountFloor(previous){
  tools.classList.add('floorTools')
  tools.insertAdjacentHTML('afterbegin','<button class=primary onclick="go(uid)">現在地</button><button onclick="searchPeople()">人を探す</button><strong>'+officeZoom+'%</strong>')
  if(previous?.group===String(g)&&officeZoom>100)centerFloor(stage,previous.x,previous.y)
+ const active=$('p'+pick)
+ if(!previous&&active&&officeZoom>100)
+  centerFloor(stage,parseFloat(active.style.left)/100,parseFloat(active.style.top)/100)
+ for(const avatar of stage.querySelectorAll('.person')){
+  const x=parseFloat(avatar.style.left)
+  if(x<10)avatar.classList.add('edgeLeft')
+  if(x>90)avatar.classList.add('edgeRight')
+ }
  view.onpointerdown=e=>{
   if(e.pointerType!=='mouse'||e.button!==0||e.target.closest('button'))return
   view.setPointerCapture(e.pointerId)
