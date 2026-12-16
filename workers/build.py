@@ -186,22 +186,43 @@ def secret_code(filename: str) -> str:
     return code
 
 
-def main() -> None:
-    if len(sys.argv) not in (2, 3):
-        sys.exit("usage: build.py <kv_namespace_id> [nomig]")
-    kv_id = sys.argv[1]
-
+def build_assets():
     app = open(os.path.join(TEAM, "app.js"), encoding="utf-8").read()
     for old, new in PATCHES:
         n = app.count(old)
         assert n == 1, f"patch target found {n} times (expected 1): {old[:60]}"
         app = app.replace(old, new)
 
-    assets = {
+    def resource(name):
+        with open(os.path.join(ROOT, name), encoding="utf-8") as f:
+            return f.read()
+
+    start = app.index("function go(i){")
+    end = app.index("function mapView()", start)
+    app = app[:start] + resource("navigation.js") + "\n" + app[end:]
+    for old, new in [
+        ("function render(){", "function render(){\n const previous=mapViewpoint()"),
+        (" if(!sel){side.innerHTML=", " if(large)mountFloor(previous)\n if(!sel){side.innerHTML="),
+        ("idx>=4&&pick!==x.id", "idx>=4"),
+        ("let sp=spotOf(x),idx=0", "let sp=spotOf(x),idx=0;if(sp.startsWith('g'+g+':'))sp=sp.split(':')[1]"),
+        ("let officeZoom=+localStorage.getItem('dotZoom')||200", "let officeZoom=Math.min(320,Math.max(100,+localStorage.getItem('dotZoom')||200))"),
+        ('class=vacant style=', """class=vacant aria-label="空席 '+(n+1)+'" title="空席 '+(n+1)+'" style="""),
+    ]:
+        assert app.count(old) == (2 if old.startswith("idx>=") else 1), old
+        app = app.replace(old, new)
+    return {
         "index.html": open(os.path.join(TEAM, "index.html"), encoding="utf-8").read(),
         "app.js": app,
-        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read(),
+        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css"),
     }
+
+
+def main() -> None:
+    if len(sys.argv) not in (2, 3):
+        sys.exit("usage: build.py <kv_namespace_id> [nomig]")
+    kv_id = sys.argv[1]
+
+    assets = build_assets()
     code = secret_code("setup-code.txt")
     code_hash = hashlib.sha256(code.encode()).hexdigest()
     gate = secret_code("gate-password.txt")

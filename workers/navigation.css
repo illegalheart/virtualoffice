@@ -1,0 +1,9 @@
+#room:has(.floorScroll){grid-template-columns:minmax(0,1fr);align-content:center}
+.floorTools{flex-wrap:wrap;padding:6px 10px;gap:6px}
+.floorTools strong{margin-right:auto;color:#204465;font-variant-numeric:tabular-nums}
+.floorScroll{overscroll-behavior:contain;cursor:grab;user-select:none}
+.floorScroll:active{cursor:grabbing}
+.floorScroll:focus-visible{outline:3px solid #16a89d;outline-offset:-3px}
+#stage.large .person:is(.active,:hover,:focus){z-index:450!important}
+#stage.large .person:is(.active,:hover,:focus) .bubble{box-shadow:0 0 0 2px #16a89d,0 3px 8px #18346033}
+#stage.large .zoneLabel{max-width:98%;left:1%!important;justify-content:center;padding:2px 4px!important;font-size:clamp(6px,1.28cqw,13px)!important}

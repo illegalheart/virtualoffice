@@ -1,0 +1,47 @@
+// Keep a normalized focal point when state pushes replace the map DOM.
+function mapViewpoint(){
+ const stage=document.querySelector('#stage.large')
+ if(!stage)return
+ const view=stage.parentElement
+ return {group:view.dataset.group,x:(view.scrollLeft+view.clientWidth/2)/stage.offsetWidth,
+  y:(view.scrollTop+view.clientHeight/2)/stage.offsetHeight}
+}
+function centerFloor(stage,x,y){
+ const view=stage.parentElement
+ view.scrollLeft=stage.offsetWidth*x-view.clientWidth/2
+ view.scrollTop=stage.offsetHeight*y-view.clientHeight/2
+}
+function mountFloor(previous){
+ const stage=$('stage')
+ const view=stage.parentElement
+ view.dataset.group=g
+ view.className='floorScroll'
+ view.tabIndex=0
+ view.setAttribute('aria-label','大型オフィス。ドラッグまたは矢印キーで移動')
+ const tools=view.previousElementSibling
+ tools.classList.add('floorTools')
+ tools.insertAdjacentHTML('afterbegin','<button class=primary onclick="go(uid)">現在地</button><button onclick="searchPeople()">人を探す</button><strong>'+officeZoom+'%</strong>')
+ if(previous?.group===String(g)&&officeZoom>100)centerFloor(stage,previous.x,previous.y)
+ view.onpointerdown=e=>{
+  if(e.pointerType!=='mouse'||e.button!==0||e.target.closest('button'))return
+  view.setPointerCapture(e.pointerId)
+  const left=view.scrollLeft,top=view.scrollTop
+  view.onpointermove=m=>{
+   view.scrollLeft=left+e.clientX-m.clientX
+   view.scrollTop=top+e.clientY-m.clientY
+  }
+  view.onlostpointercapture=()=>{view.onpointermove=null}
+ }
+}
+function go(i){
+ box.close()
+ const x=person(i),key=spotKey(x),dest=/^g(\d+):([mr]\d)$/.exec(key)
+ const shared=SHARED.findIndex(s=>key==='s:'+s.id)
+ g=shared>=0?100+shared:dest?Number(dest[1]):x.g
+ pick=i
+ render()
+ const stage=document.querySelector('#stage.large')
+ const target=$('p'+i)
+ if(stage&&target)centerFloor(stage,parseFloat(target.style.left)/100,parseFloat(target.style.top)/100)
+ if(!target&&dest&&visible(x))openSpot(dest[2])
+}
