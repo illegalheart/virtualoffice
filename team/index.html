@@ -1,0 +1,5 @@
+<!doctype html><html lang=ja><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>ドットオフィス | チーム版</title><link rel=stylesheet href=style.css>
+<body class=locked><div id=gate>接続中…</div><header><button class=brand onclick="mapView()">🏙️ ドットオフィス</button><button class=search onclick="searchPeople()">⚲　名前で検索</button><button id=group onclick="mapView()"></button><div id=states></div><button id=inbox onclick="inbox()">受信箱</button><button id=manage onclick="admin()">管理</button><button id=seatBtn onclick="seats()">席を選ぶ</button><button id=account onclick="settings()"></button></header><nav id=tools><button id=roomChat onclick="openRoomChat()">グループチャット</button><button id=focusBtn onclick="focusDialog()">集中タイマー</button><button id=notice aria-live="polite" hidden onclick="this.hidden=true"></button></nav>
+<main><section id=room></section><aside id=side></aside></main>
+<footer>ⓘ　離席やオフラインは、仕事をしていないことを意味しません。<span id=live></span></footer>
+<dialog id=box></dialog><div id=toast hidden></div><script src=app.js></script></body></html>

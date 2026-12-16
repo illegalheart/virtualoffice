@@ -1,0 +1,354 @@
+// dist/main.js をローカルで検証するハーネス。
+// Durable Object の ctx.storage.sql を node:sqlite で模擬し、
+// セットアップ→マスター登録→招待→2人目→チャット→権限→ログアウトを通す。
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import worker, { Office } from "./dist/main.js";
+
+const setupCode = readFileSync(new URL("./setup-code.txt", import.meta.url), "utf8").trim();
+const gatePassword = readFileSync(new URL("./gate-password.txt", import.meta.url), "utf8").trim();
+
+class FakeWS {
+  constructor() { this.sent = []; this.closed = false; this.att = null; }
+  send(m) { if (this.closed) throw new Error("closed"); this.sent.push(m); }
+  close() { this.closed = true; }
+  serializeAttachment(v) { this.att = v; }
+  deserializeAttachment() { return this.att; }
+  lastState() {
+    for (let i = this.sent.length - 1; i >= 0; i--) {
+      const m = JSON.parse(this.sent[i]);
+      if (m.type === "state") return m.state;
+    }
+    return null;
+  }
+}
+globalThis.WebSocketPair = class { constructor() { this[0] = new FakeWS(); this[1] = new FakeWS(); } };
+const RealResponse = globalThis.Response;
+globalThis.Response = class extends RealResponse {
+  constructor(body, init = {}) {
+    if (init.status === 101) { super(null, { status: 200 }); this._status = 101; this.webSocket = init.webSocket; }
+    else super(body, init);
+  }
+  get status() { return this._status ?? super.status; }
+};
+
+function makeOffice(env = {}) {
+  const db = new DatabaseSync(":memory:");
+  const sql = {
+    exec(q, ...params) {
+      // DO SQLite は複数文を一度に実行できる。node:sqlite は prepare が単文のみ。
+      if (params.length === 0 && q.includes(";")) {
+        db.exec(q);
+        return { toArray: () => [] };
+      }
+      const stmt = db.prepare(q);
+      if (/^\s*(select|pragma)/i.test(q)) return { toArray: () => stmt.all(...params) };
+      stmt.run(...params);
+      return { toArray: () => [] };
+    },
+  };
+  const waits = [], sockets = [];
+  let alarmAt = null;
+  const ctx = {
+    storage: {
+      sql,
+      transactionSync(fn) { db.exec("BEGIN"); try { fn(); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; } },
+      async setAlarm(t) { alarmAt = t; },
+      async getAlarm() { return alarmAt; },
+    },
+    blockConcurrencyWhile(fn) { return fn(); },
+    waitUntil(p) { waits.push(p); },
+    acceptWebSocket(ws) { sockets.push(ws); },
+    getWebSockets() { return sockets.filter((ws) => !ws.closed); },
+  };
+  const office = new Office(ctx, env);
+  return { office, waits, sockets };
+}
+
+const { office, sockets } = makeOffice();
+const ORIGIN = "https://virtualoffice.example.workers.dev";
+let cookie = "";
+async function api(op, params = {}, useCookie = true) {
+  const res = await office.fetch(new Request(ORIGIN + "/api", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: ORIGIN,
+      "cf-connecting-ip": "203.0.113.1",
+      ...(useCookie && cookie ? { Cookie: cookie } : {}),
+    },
+    body: JSON.stringify({ op, ...params }),
+  }));
+  const set = res.headers.get("set-cookie");
+  if (set && useCookie) {
+    const m = set.match(/dotSession=([^;]*)/);
+    if (m) cookie = m[1] ? "dotSession=" + m[1] : "";
+  }
+  return { status: res.status, body: await res.json() };
+}
+let pass = 0, fail = 0;
+function eq(name, got, want) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  console.log((ok ? "PASS" : "FAIL") + " " + name + (ok ? "" : ` got=${JSON.stringify(got)} want=${JSON.stringify(want)}`));
+  ok ? pass++ : fail++;
+}
+
+// init: 空オフィス
+let r = await api("init");
+eq("init first", r.body.first, true);
+eq("init uid null", r.body.uid, null);
+eq("init enabled empty", r.body.enabled, []);
+
+// セットアップコードなし/違いではマスター登録できない
+r = await api("register", { name: "攻撃者", email: "evil@example.com", password: "password1234", code: "WRONG-CODE-XXXX" });
+eq("register wrong setup code rejected", r.status, 400);
+r = await api("init");
+eq("still first after attack", r.body.first, true);
+
+// 正しいコードでマスター登録
+r = await api("register", { name: "かんた", email: "master@example.com", password: "password1234", code: setupCode });
+eq("master register ok", r.body.ok, true);
+r = await api("init");
+eq("master uid 0", r.body.uid, 0);
+eq("master role", r.body.role, "master");
+eq("not first anymore", r.body.first, false);
+
+// 状態取得 (ポーリング相当)
+r = await api("state");
+eq("state people 1", r.body.people.length, 1);
+eq("state names", r.body.names, ["営業チーム", "開発チーム"]);
+eq("master online auto=0", r.body.people[0].auto, 0);
+
+// 招待コード発行 → 2人目登録 (別セッション)
+r = await api("invite", { g: 1 });
+const inviteCode = r.body.code;
+eq("invite code issued", typeof inviteCode, "string");
+const masterCookie = cookie; cookie = "";
+r = await api("register", { name: "社員A", email: "a@example.com", password: "password5678", code: inviteCode });
+eq("member register ok", r.body.ok, true);
+r = await api("init");
+eq("member uid 1", r.body.uid, 1);
+eq("member role", r.body.role, "member");
+
+// 招待コード再利用不可
+const memberCookie = cookie; cookie = "";
+r = await api("register", { name: "社員B", email: "b@example.com", password: "password9999", code: inviteCode });
+eq("invite reuse rejected", r.status, 400);
+
+// グループチャット + 個別メッセージ (社員A → マスター)
+cookie = memberCookie;
+r = await api("group", { group: 1, text: "おはようございます" });
+eq("group chat stored", r.body.groupMessages.map((m) => m.body), ["おはようございます"]);
+r = await api("send", { to: 0, kind: "chat", text: "個別です" });
+eq("dm sent, in own messages", r.body.messages.map((m) => m.body), ["個別です"]);
+
+// プロフィール更新
+r = await api("profile", { value: { mode: 1, fav: [0], hair: 1, tint: 2, shirt: 3, glasses: 0, place: "自宅", pref: "通常", note: "集中してます" } });
+eq("profile note", r.body.people[1].note, "集中してます");
+eq("profile mode", r.body.people[1].mode, 1);
+
+// 一般社員は管理操作・招待不可
+r = await api("invite", { g: 0 });
+eq("member cannot invite", r.status, 400);
+r = await api("roleDirectory");
+eq("member cannot roleDirectory", r.status, 400);
+
+// マスター: 権限付与 → 社員Aが管理者になる
+cookie = masterCookie;
+r = await api("roleDirectory");
+eq("roleDirectory users", r.body.users.map((u) => u.role), ["master", "member"]);
+r = await api("roleChange", { target: 1, role: "admin", previous: "member" });
+eq("roleChange ok", r.body.ok, true);
+cookie = memberCookie;
+r = await api("init");
+eq("member now admin", r.body.role, "admin");
+r = await api("invite", { g: 0 });
+eq("admin can invite", typeof r.body.code, "string");
+
+// マスターが管理者を解除すると、その人の未使用招待も無効化
+const adminInvite = r.body.code;
+cookie = masterCookie;
+r = await api("roleChange", { target: 1, role: "member", previous: "admin" });
+eq("demote ok", r.body.ok, true);
+cookie = "";
+r = await api("register", { name: "社員C", email: "c@example.com", password: "password0000", code: adminInvite });
+eq("demoted admin invite invalidated", r.status, 400);
+
+// manage (グループ名変更+お知らせ)
+cookie = masterCookie;
+r = await api("state");
+const rev = r.body.rev;
+r = await api("manage", { rev, value: {
+  names: ["その他", "開発チーム"], themes: [0, 1],
+  posts: [{ title: "お知らせ", body: "テスト", g: -1 }],
+  people: r.body.people.map((p) => ({ name: p.name, g: p.g, seat: p.seat })),
+} });
+eq("manage names", r.body.names, ["その他", "開発チーム"]);
+eq("manage posts", r.body.posts.length, 1);
+
+// ログアウト → セッション無効、再ログイン可、パスワード違い拒否
+r = await api("logout");
+eq("logout ok", r.status, 200);
+r = await api("state");
+eq("after logout 401", r.status, 401);
+r = await api("login", { email: "master@example.com", password: "wrong-password" });
+eq("wrong password rejected", r.status, 400);
+r = await api("login", { email: "master@example.com", password: "password1234" });
+eq("login ok", r.body.ok, true);
+r = await api("init");
+eq("login uid 0", r.body.uid, 0);
+
+// WebSocket接続とプッシュ
+async function connectWS(cookieValue) {
+  const before = sockets.length;
+  const res = await office.fetch(new Request(ORIGIN + "/ws", {
+    headers: { Upgrade: "websocket", Cookie: cookieValue },
+  }));
+  return { res, ws: sockets[before] };
+}
+let wsRes = await office.fetch(new Request(ORIGIN + "/ws", { headers: { Upgrade: "websocket" } }));
+eq("WS without login 401", wsRes.status, 401);
+const masterCookie2 = cookie; // ログアウト後の再ログインでセッションが変わっている
+const masterWS = await connectWS(masterCookie2);
+eq("WS master connected 101", masterWS.res.status, 101);
+eq("WS initial state pushed", masterWS.ws.lastState()?.uid, 0);
+const memberWS = await connectWS(memberCookie);
+eq("WS member connected 101", memberWS.res.status, 101);
+eq("WS master sees member online", masterWS.ws.lastState().people[1].auto !== 8, true);
+
+// グループチャット送信がプッシュされる
+cookie = memberCookie;
+r = await api("group", { group: 1, text: "プッシュ確認" });
+const pushedGroup = memberWS.ws.lastState().groupMessages.at(-1);
+eq("group msg pushed to sender", pushedGroup.body, "プッシュ確認");
+// 編集: 編集済みフラグ付きでプッシュ
+r = await api("editGroup", { id: pushedGroup.id, text: "プッシュ確認（修正）" });
+let editedGroup = memberWS.ws.lastState().groupMessages.find((m) => m.id === pushedGroup.id);
+eq("group edit applied+marked", [editedGroup.body, editedGroup.edited > 0], ["プッシュ確認（修正）", true]);
+// 他人のメッセージは編集・削除できない
+cookie = masterCookie2;
+r = await api("editGroup", { id: pushedGroup.id, text: "乗っ取り" });
+eq("cannot edit other's group msg", r.status, 400);
+r = await api("deleteGroup", { id: pushedGroup.id });
+eq("cannot delete other's group msg", r.status, 400);
+// 削除: 本文が消え、削除跡が残る
+cookie = memberCookie;
+r = await api("deleteGroup", { id: pushedGroup.id });
+let deletedGroup = memberWS.ws.lastState().groupMessages.find((m) => m.id === pushedGroup.id);
+eq("group delete tombstone", [deletedGroup.body, deletedGroup.deleted], ["", 1]);
+r = await api("editGroup", { id: pushedGroup.id, text: "復活" });
+eq("cannot edit deleted msg", r.status, 400);
+
+// DM編集・削除と相手へのプッシュ
+r = await api("send", { to: 0, kind: "chat", text: "DMテスト" });
+const dm = r.body.messages.at(-1);
+eq("DM pushed to recipient", masterWS.ws.lastState().messages.at(-1).body, "DMテスト");
+r = await api("editMessage", { id: dm.id, text: "DMテスト修正" });
+let editedDm = masterWS.ws.lastState().messages.find((m) => m.id === dm.id);
+eq("DM edit pushed+marked", [editedDm.body, editedDm.edited > 0], ["DMテスト修正", true]);
+r = await api("deleteMessage", { id: dm.id });
+let deletedDm = masterWS.ws.lastState().messages.find((m) => m.id === dm.id);
+eq("DM delete tombstone pushed", [deletedDm.body, deletedDm.deleted], ["", 1]);
+
+// ping/pong と切断
+office.webSocketMessage(memberWS.ws, "ping");
+eq("ping gets pong", JSON.parse(memberWS.ws.sent.at(-1)).type, "pong");
+memberWS.ws.close();
+office.webSocketClose(memberWS.ws);
+eq("socket removed after close", sockets.filter((w) => !w.closed).length, 1);
+cookie = masterCookie2;
+
+// 大型オフィスと場所 (spot)
+cookie = masterCookie2;
+r = await api("state");
+eq("sizes default", r.body.sizes, [1, 1]);
+r = await api("manage", { rev: r.body.rev, value: {
+  names: r.body.names, themes: r.body.themes, sizes: [4, 1], posts: r.body.posts,
+  people: r.body.people.map(({ name, g, seat }) => ({ name, g, seat })),
+} });
+eq("manage set large office", r.body.sizes, [4, 1]);
+r = await api("seat", { seat: 39, group: 0 });
+eq("seat 39 ok in large office", r.body.people[0].seat, 39);
+r = await api("seat", { seat: 40, group: 0 });
+eq("seat 40 rejected in large office", r.status, 400);
+cookie = memberCookie;
+r = await api("seat", { seat: 15, group: 1 });
+eq("seat 15 rejected in normal office", r.status, 400);
+r = await api("state");
+const meNow = r.body.people[1];
+r = await api("profile", { value: { ...meNow, spot: "m7", mode: 2 } });
+eq("spot saved", r.body.people[1].spot, "m7");
+r = await api("profile", { value: { ...r.body.people[1], spot: "evil", mode: 2 } });
+eq("invalid spot cleared", r.body.people[1].spot, "");
+cookie = masterCookie2;
+
+// 他チームのエリア・共有エリアの spot
+cookie = masterCookie2;
+r = await api("state");
+let meNow2 = r.body.people[0];
+r = await api("profile", { value: { ...meNow2, spot: "g1:m3", mode: 2 } });
+eq("cross-group spot accepted", r.body.people[0].spot, "g1:m3");
+r = await api("profile", { value: { ...r.body.people[0], spot: "s:cafeteria", mode: 3 } });
+eq("shared spot accepted", r.body.people[0].spot, "s:cafeteria");
+r = await api("profile", { value: { ...r.body.people[0], spot: "s:evil", mode: 3 } });
+eq("invalid shared spot rejected", r.body.people[0].spot, "");
+r = await api("profile", { value: { ...r.body.people[0], spot: "", mode: 1 } });
+
+
+// ユーザー削除
+cookie = memberCookie;
+r = await api("deleteUser", { target: 0 });
+eq("member cannot delete master", r.status, 400);
+cookie = masterCookie2;
+r = await api("deleteUser", { target: 0 });
+eq("cannot delete self/master", r.status, 400);
+r = await api("deleteUser", { target: 1 });
+eq("master deletes member", r.status, 200);
+r = await api("state");
+eq("tombstone profile", [r.body.people[1].deleted, r.body.people[1].name, r.body.people[1].seat < 0],
+   [true, "（削除済み）", true]);
+cookie = memberCookie;
+r = await api("state");
+eq("deleted user session invalid", r.status, 401);
+r = await api("login", { email: "a@example.com", password: "password5678" });
+eq("deleted user cannot login", r.status, 400);
+cookie = masterCookie2;
+r = await api("state");
+r = await api("manage", { rev: r.body.rev, value: {
+  names: r.body.names, themes: r.body.themes, sizes: r.body.sizes, posts: r.body.posts,
+  people: r.body.people.map(({ name, g, seat }) => ({ name, g, seat })),
+} });
+eq("manage works after deletion", r.status, 200);
+
+// 静的配信 (外側Worker)
+const env = {
+  IMAGES: { get: async (k) => (k === "virtualoffice-0.png" ? new Uint8Array([137, 80, 78, 71]).buffer : null) },
+  OFFICE: { idFromName: () => "x", get: () => ({ fetch: (req) => office.fetch(req) }) },
+};
+// 共有パスワードゲート
+let res = await worker.fetch(new Request(ORIGIN + "/"), env);
+eq("GET / without gate -> gate page", [res.status, (await res.text()).includes("共有パスワード")], [401, true]);
+res = await worker.fetch(new Request(ORIGIN + "/api", { method: "POST", headers: { "Content-Type": "application/json", Origin: ORIGIN }, body: JSON.stringify({ op: "init" }) }), env);
+eq("POST /api without gate 401", res.status, 401);
+res = await worker.fetch(new Request(ORIGIN + "/gate", { method: "POST", body: new URLSearchParams({ password: "WRONG-XXXX-XXXX" }) }), env);
+eq("gate wrong password 401", [res.status, (await res.text()).includes("パスワードが違います")], [401, true]);
+res = await worker.fetch(new Request(ORIGIN + "/gate", { method: "POST", body: new URLSearchParams({ password: gatePassword }) }), env);
+const gateCookie = (res.headers.get("set-cookie") || "").split(";")[0];
+eq("gate correct password 303+cookie", [res.status, gateCookie.startsWith("dotGate=")], [303, true]);
+const gated = (path) => worker.fetch(new Request(ORIGIN + path, { headers: { Cookie: gateCookie } }), env);
+res = await gated("/");
+eq("GET / with gate 200 html", [res.status, (await res.text()).includes("ドットオフィス")], [200, true]);
+res = await gated("/app.js");
+eq("GET /app.js has setup label", (await res.text()).includes("セットアップコード"), true);
+res = await gated("/0.png");
+eq("GET /0.png from KV", [res.status, res.headers.get("content-type")], [200, "image/png"]);
+res = await worker.fetch(new Request(ORIGIN + "/0.png"), env);
+eq("GET /0.png without gate 401", res.status, 401);
+res = await gated("/nope");
+eq("GET unknown 404", res.status, 404);
+// 改ざんクッキーは通らない
+res = await worker.fetch(new Request(ORIGIN + "/", { headers: { Cookie: "dotGate=9999999999999.forged" } }), env);
+eq("forged gate cookie 401", res.status, 401);
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

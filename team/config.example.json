@@ -1,0 +1,8 @@
+{
+  "gmail": { "id": "", "secret": "" },
+  "google": { "id": "", "secret": "" },
+  "line": { "id": "", "secret": "" },
+  "microsoft": { "id": "", "secret": "" },
+  "personal": { "id": "", "secret": "" },
+  "works": { "id": "", "secret": "" }
+}

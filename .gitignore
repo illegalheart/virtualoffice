@@ -1,0 +1,8 @@
+# 秘密情報・DB・生成物はコミットしない
+config.json
+office.sqlite
+*.sqlite
+setup-code.txt
+dist/
+node_modules/
+gate-password.txt
