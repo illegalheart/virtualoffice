@@ -225,7 +225,7 @@ const walkingKeys={arrowleft:[-1,0],a:[-1,0],arrowright:[1,0],d:[1,0],arrowup:[0
 document.addEventListener('keydown',e=>{
  if(!floorLive?.active||!floorLive.joined||box.open||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.target.closest('input,textarea,select,[contenteditable]'))return
  const k=e.key.toLowerCase()
- if(k==='enter'&&!e.repeat){e.preventDefault();$('speech').focus();return}
+ if(k==='enter'&&!e.repeat&&!e.target.closest('button,a')){e.preventDefault();$('speech').focus();return}
  if(floorLive.office)return
  if(Object.hasOwn(walkingKeys,k)||k==='shift'){
   e.preventDefault();held.add(k)

@@ -225,10 +225,30 @@ def build_assets():
         assert app.count(old)==1, old
         app=app.replace(old,new)
     app = resource("spaces.js")+"\n"+resource("walk.js")+"\n"+resource("access.js")+"\n"+app
+    # Bind destinations after the Workers chat and editing patches.
+    for signature in ["function toast(", "async function ping(", "function notice("]:
+        start = app.index(signature)
+        app = app[:start] + app[app.index("\n",start):]
+    for old,new in [
+        ("let w=getWatch(),names=[]","let w=getWatch(),names=[],availableIds=[]"),
+        ("names.push(x.name);delete w[id]","names.push(x.name);availableIds.push(x.id);delete w[id]"),
+        ("+' さんに連絡できます')","+' さんに連絡できます',()=>showAvailable(availableIds))"),
+        ("notice('集中時間が終了しました')","notice('集中時間が終了しました',focusDialog)"),
+        ("toast(person(m.src).name+' さんから新着')","toast(person(m.src).name+' さんから新着',()=>openDirect(m.src,m.id),'該当メッセージを開く')"),
+        ("toast(groups[group]+' に新着メッセージ')","toast(groups[group]+' に新着メッセージ',()=>openGroupPost(group,last),'グループの投稿を開く')"),
+        ("""class="wide mail" onclick="chat('+m.src+')" """.strip(),"""class="wide mail" onclick="openDirect('+m.src+','+m.id+')" """.strip()),
+        ("""<div class="quote '+(m.src===uid?""","""<div data-post="'+m.id+'" class="quote '+(m.src===uid?"""),
+        ("$('inbox').textContent='受信箱'+(lastId>Number(localStorage.getItem('dotRead'+uid)||0)?' ●':'')","refreshUnread()"),
+        ("function historyView(){let t=", "function historyView(){markConversation(chatId);let t="),
+        ("少しお話できますか？<div class=row>","""少しお話できますか？<button class=wide onclick="openDirect('+m.src+','+m.id+')">会話を開く</button><div class=row>"""),
+    ]:
+        assert app.count(old)==(2 if "class=\"quote" in old else 1),old
+        app=app.replace(old,new)
+    app=resource("notifications.js")+"\n"+app
     return {
         "index.html": open(os.path.join(TEAM, "index.html"), encoding="utf-8").read(),
         "app.js": app,
-        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css"),
+        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css"),
     }
 
 
