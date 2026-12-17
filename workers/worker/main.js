@@ -369,25 +369,30 @@ export class Office {
       await this.ctx.storage.setAlarm(Date.now() + 60000);
   }
   occupants(room) {
-    const users = new Map(), sockets = [], now = Date.now();
+    const users = new Map(), routes = {}, sockets = [], now = Date.now();
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment(), p=this.data.people[att?.uid];
       if (!p || p.deleted || p.suspended || att.exp<=now || p.spot!=="s:"+room || ws.readyState>1) continue;
       const pos=att.room===room && att.pos ? att.pos : spawnPoint(spaces[room],p.id);
-      users.set(p.id,pos);
+      // A newly opened tab must not replace an existing walk with its spawn.
+      if (!users.has(p.id) || (att.room===room && att.pos)) {
+        users.set(p.id,pos);
+        const route=att.room===room && att.route;
+        if(route && routePoint(pos,route,now).walking)routes[p.id]=route;
+      }
       sockets.push({ws,att});
     }
-    return {users,sockets};
+    return {users,sockets,routes,now};
   }
   spaceEvent(ws,att,b) {
     const id=att.uid, user=this.data.people[id], room=b.room;
     if (!Object.hasOwn(spaces,room) || !user || user.deleted || user.suspended ||
         user.spot!=="s:"+room || att.exp<=Date.now()) return;
-    const s=spaces[room], {users,sockets}=this.occupants(room), from=users.get(id);
+    const s=spaces[room], {users,sockets,routes,now}=this.occupants(room), from=users.get(id);
     if(!from)return;
     if(b.type==="arrive"){
-      ws.serializeAttachment({...att,room,pos:from});
-      ws.send(JSON.stringify({type:"positions",room,items:[...users]}));
+      ws.serializeAttachment({...att,room,pos:from,route:routes[id]});
+      ws.send(JSON.stringify({type:"positions",room,items:[...users],routes,now,probe:Number.isFinite(b.probe)?b.probe:null}));
       return;
     }
     let packet;
@@ -401,25 +406,27 @@ export class Office {
         }
         [pos.x,pos.y]=s.chairs[seat]; pos.seat=seat;
       }else if(!canStand(s,x,y))return;
-      for(const peer of sockets)if(peer.att.uid===id)peer.ws.serializeAttachment({...peer.att,room,pos});
-      packet={type:"walk",room,id,pos,fast:!!b.fast};
+      const origin=routePoint(from,routes[id],now);
+      const route=makeRoute(s,origin,pos,now,!!b.fast);
+      for(const peer of sockets)if(peer.att.uid===id)peer.ws.serializeAttachment({...peer.att,room,pos,route});
+      packet={type:"walk",room,id,pos,route,now,fast:!!b.fast};
     }else if(b.type==="say"){
       this.throttle("say"+id,12,10000);
       const text=str(b.text,100);
       if(!text)return;
-      packet={type:"say",room,id,text,near:!!b.near};
+      packet={type:"say",room,id,text,now,near:!!b.near};
     }else return;
-    const encoded=JSON.stringify(packet);
+    const encoded=JSON.stringify(packet), speaker=routePoint(from,routes[id],now);
     for(const peer of sockets){
-      const p=users.get(peer.att.uid);
-      if(packet.near && Math.hypot(p.x-from.x,p.y-from.y)>15)continue;
+      const p=routePoint(users.get(peer.att.uid),routes[peer.att.uid],now);
+      if(packet.near && Math.hypot(p.x-speaker.x,p.y-speaker.y)>15)continue;
       try { peer.ws.send(encoded); } catch {}
     }
   }
   clearSpace(id) {
     for (const ws of this.ctx.getWebSockets()){
       const a=ws.deserializeAttachment();
-      if(a?.uid===id)ws.serializeAttachment({...a,room:null,pos:null});
+      if(a?.uid===id)ws.serializeAttachment({...a,room:null,pos:null,route:null});
     }
   }
 

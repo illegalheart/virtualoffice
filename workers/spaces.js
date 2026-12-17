@@ -31,3 +31,33 @@ function spawnPoint(s,id){
  }
  return {x:s.entry[0],y:s.entry[1]}
 }
+
+// A single route per move. Encode a cell as y*100+x to fit a WS attachment.
+function makeRoute(s,from,to,at,fast){
+ const start=Math.round(from.y)*100+Math.round(from.x),end=to.y*100+to.x
+ if(start===end)return null
+ const prev=new Int16Array(5000).fill(-1),queue=new Int16Array(5000)
+ prev[start]=start
+ queue[0]=start
+ let tail=1
+ for(let head=0;head<tail&&prev[end]===-1;head++){
+  const p=queue[head]
+  for(const n of [p-1,p+1,p-100,p+100]){
+   if(prev[n]!==-1||(n!==end&&!canStand(s,n%100,Math.floor(n/100))))continue
+   prev[n]=p
+   queue[tail++]=n
+  }
+ }
+ if(prev[end]===-1)return null
+ const cells=[end]
+ while(cells.at(-1)!==start)cells.push(prev[cells.at(-1)])
+ return {cells:cells.reverse(),at,speed:fast?30:15}
+}
+function routePoint(dest,route,now){
+ if(!route)return dest
+ const progress=Math.max(0,(now-route.at)*route.speed/1000)
+ const i=Math.floor(progress),a=route.cells[i],b=route.cells[i+1]
+ if(b===undefined)return dest
+ const dx=b%100-a%100,dy=Math.floor(b/100)-Math.floor(a/100)
+ return {x:a%100+dx*(progress-i),y:Math.floor(a/100)+dy*(progress-i),walking:true,dx}
+}

@@ -18,55 +18,52 @@ function sendSpace(type,fields={}){
  return true
 }
 function syncSpace(){
- if(floorLive?.joined&&liveSocket?.readyState===1)sendSpace('arrive')
+ if(floorLive?.joined&&liveSocket?.readyState===1)sendSpace('arrive',{probe:performance.now()})
 }
-function pathTo(s,a,b){
- // Find a shortest walk around furniture; chairs can only be endpoints.
- const key=(x,y)=>y*100+x, start=key(Math.round(a.x),Math.round(a.y)),dest=key(b.x,b.y)
- const prev=new Map([[start,null]]),queue=[start]
- for(let i=0;i<queue.length&&!prev.has(dest);i++){
-  const p=queue[i],x=p%100,y=Math.floor(p/100)
-  for(const [nx,ny] of [[x-1,y],[x+1,y],[x,y-1],[x,y+1]]){
-   const n=key(nx,ny)
-   if(prev.has(n)||(!canStand(s,nx,ny)&&n!==dest))continue
-   prev.set(n,p);queue.push(n)
-  }
- }
- if(!prev.has(dest))return []
- const path=[]
- for(let v=dest;v!==start;v=prev.get(v))path.push({x:v%100,y:Math.floor(v/100)})
- return path.reverse()
-}
-function moveAvatar(f,id,pos,fast){
- const a=f.avatars.get(id)
+// Estimate server time using a round trip; local wall clocks may differ.
+function spaceTime(f){return performance.now()+f.offset}
+function setJourney(a,pos,route){
  if(!a)return
- a.path=pathTo(f.s,a,pos)
+ a.dest=pos
+ a.route=route
  a.seat=pos.seat
- a.fast=fast
- if(!a.path.length)Object.assign(a,pos)
 }
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)held.clear()
+ else syncSpace()
+})
+window.addEventListener('focus',syncSpace)
 function spacePacket(m){
  const f=floorLive
  if(!f?.active||!f.joined)return
  if(m.type==='slow')return toast('少し待ってからお試しください')
  if(m.room!==f.room)return
  if(m.type==='busy')return toast('この席は使用中です')
+ if(Number.isFinite(m.now)){
+  const t=performance.now()
+  if(Number.isFinite(m.probe)){
+   const rtt=t-m.probe
+   if(rtt>=0&&(rtt<=f.best+10||t-f.sample>30000)){
+    f.offset=m.now+rtt/2-t;f.best=rtt;f.sample=t
+   }
+  }else if(!Number.isFinite(f.best))f.offset=m.now-t
+ }
  if(m.type==='positions'){
   for(const [id,p] of m.items){
    const a=f.avatars.get(id)
-   if(a&&!a.path.length)Object.assign(a,p,{seat:p.seat})
+   setJourney(a,p,m.routes?.[id])
   }
  }
- if(m.type==='walk')moveAvatar(f,m.id,m.pos,m.fast)
+ if(m.type==='walk')setJourney(f.avatars.get(m.id),m.pos,m.route)
  if(m.type==='say'){
   const a=f.avatars.get(m.id)
-  if(a){a.words=(m.near?'近く · ':'')+m.text;a.until=Date.now()+10000}
+  if(a){a.words=(m.near?'近く · ':'')+m.text;a.until=(m.now??spaceTime(f))+10000}
  }
 }
 function mountSpace(sh,joined,occ){
  const stage=$('stage'),s=spaces[sh.id]
  const last=floorLive?.room===sh.id&&floorLive.joined===joined?floorLive:null
- const f=floorLive={room:sh.id,active:true,s,joined,avatars:new Map(),stage,prev:performance.now()}
+ const f=floorLive={room:sh.id,active:true,s,joined,avatars:new Map(),stage,offset:last?.offset??0,best:last?.best??Infinity,sample:last?.sample??0}
  stage.classList.add('playSpace')
  if(sh.id==='rooftop'){
   const h=Number(new Intl.DateTimeFormat('en-US',{hour:'numeric',hourCycle:'h23',timeZone:'Asia/Tokyo'}).format(new Date()))
@@ -74,7 +71,7 @@ function mountSpace(sh,joined,occ){
  }
  stage.querySelectorAll('.person').forEach((el,i)=>{
   const id=occ[i].id
-  const a={...spawnPoint(s,id),path:[],...last?.avatars.get(id),el,key:null}
+  const a={...spawnPoint(s,id),dest:spawnPoint(s,id),...last?.avatars.get(id),el,key:null}
   f.avatars.set(id,a)
   el.classList.toggle('mine',id===uid)
   const speech=document.createElement('span')
@@ -103,7 +100,7 @@ function mountSpace(sh,joined,occ){
   const walk=(x,y,seat,fast)=>{
    const self=f.avatars.get(uid)
    if(!self)return
-   if(!pathTo(s,self,{x,y}).length)return toast('通路を選んでください')
+   if(self.dest.x===x&&self.dest.y===y)return
    sendSpace('walk',{x,y,seat,fast})
   }
   s.chairs.forEach(([x,y],seat)=>{
@@ -154,7 +151,7 @@ function stepSpace(f,t){
  const a=f.avatars.get(uid),k=[...held].reverse().find(k=>walkingKeys[k])
  if(!a||!k||t<(f.next||0)||box.open)return
  const [dx,dy]=walkingKeys[k],fast=held.has('shift')
- if(a.path.length>4)a.path=[];const end=a.path.at(-1)||a
+ const end=Math.hypot(a.dest.x-a.x,a.dest.y-a.y)<=4?a.dest:a
  let x=Math.round(end.x),y=Math.round(end.y)
  for(let i=0;i<(fast?4:2)&&canStand(f.s,x+dx,y+dy);i++){x+=dx;y+=dy}
  f.next=t+140
@@ -163,24 +160,21 @@ function stepSpace(f,t){
 function drawSpace(t){
  const f=floorLive
  if(!f?.active)return
- const dt=Math.min(100,t-f.prev)/1000;f.prev=t
+ const now=spaceTime(f)
  if(held.size)stepSpace(f,t)
  for(const a of f.avatars.values()){
-  let amount=dt*(a.fast?30:15)
-  while(a.path.length&&amount>0){
-   const p=a.path[0],dx=p.x-a.x,dy=p.y-a.y,d=Math.hypot(dx,dy)
-   if(dx)a.el.classList.toggle('leftward',dx<0)
-   if(d<=amount){a.x=p.x;a.y=p.y;a.path.shift();amount-=d}
-   else{a.x+=amount*dx/d;a.y+=amount*dy/d;break}
-  }
-  const talk=a.until>Date.now()
-  const key=[a.x,a.y,a.path.length>0,a.seat,talk?a.words:''].join('/')
+  const p=routePoint(a.dest,a.route,now)
+  if(p.dx)a.el.classList.toggle('leftward',p.dx<0)
+  a.x=p.x;a.y=p.y
+  const walking=!!p.walking
+  const talk=a.until>now
+  const key=[a.x,a.y,walking,a.seat,talk?a.words:''].join('/')
   if(key===a.key)continue
   a.key=key
   a.el.style.left=a.x+'%';a.el.style.top=a.y*2+'%'
   a.el.style.zIndex=talk?500:Math.round(a.y*2)
-  a.el.classList.toggle('walking',a.path.length>0)
-  a.el.classList.toggle('sitting',!a.path.length&&a.seat!==undefined)
+  a.el.classList.toggle('walking',walking)
+  a.el.classList.toggle('sitting',!walking&&a.seat!==undefined)
   a.el.classList.toggle('talking',talk)
   a.el.style.setProperty('--shift',Math.max(0,15-a.x)+Math.min(0,85-a.x)+'cqw')
   a.el.classList.toggle('lowSpeech',a.y<22);a.speech.hidden=!talk
