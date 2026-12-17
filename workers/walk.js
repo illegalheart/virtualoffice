@@ -28,11 +28,17 @@ function setJourney(a,pos,route){
  a.route=route
  a.seat=pos.seat
 }
+// Browsers can fire focus and visibilitychange for the same tab return.
+let lastResume=-Infinity
+function resumeSpace(){
+ const t=performance.now()
+ if(!document.hidden && t-lastResume>250){lastResume=t;syncSpace()}
+}
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)held.clear()
- else syncSpace()
+ else resumeSpace()
 })
-window.addEventListener('focus',syncSpace)
+window.addEventListener('focus',resumeSpace)
 function spacePacket(m){
  const f=floorLive
  if(!f?.active||!f.joined)return
@@ -172,7 +178,7 @@ function mountSpace(sh,joined,occ){
   const id=occ[i].id
   const a={...spawnPoint(s,id),dest:spawnPoint(s,id),...last?.avatars.get(id),el,key:null}
   f.avatars.set(id,a)
-  el.classList.toggle('mine',id===uid)
+  el.classList.toggle('localAvatar',id===uid)
   if(a.message)showWords(a,a.message)
  })
  if(joined){
@@ -209,7 +215,9 @@ function mountSpace(sh,joined,occ){
    const x=Math.round((e.clientX-rect.left)*100/rect.width),y=Math.round((e.clientY-rect.top)*50/rect.height)
    walk(Math.min(97,Math.max(3,x)),Math.min(49,Math.max(7,y)),undefined,e.shiftKey)
   }
-  syncSpace()
+  // Chat and profile updates redraw the DOM, but already have the live routes.
+  const sameRoster=last && last.avatars.size===occ.length && occ.every(p=>last.avatars.has(p.id))
+  if(!sameRoster)syncSpace()
  }
  f.frame=requestAnimationFrame(drawSpace)
 }

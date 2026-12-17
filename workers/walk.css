@@ -7,7 +7,7 @@
 .playSpace[data-light=sunset]:before{background:linear-gradient(#ff824060,#ee764020)}
 #stage.playSpace .person{width:5%!important;cursor:pointer}
 #stage.playSpace .person:hover{z-index:550!important}
-.playSpace .mine canvas{filter:drop-shadow(0 0 .5cqw #23ffd6)}
+.playSpace .localAvatar canvas{filter:drop-shadow(0 0 .5cqw #23ffd6)}
 #stage.playSpace .walking canvas{animation:stride .32s steps(2) infinite}
 #stage.playSpace .leftward canvas{scale:-1 1}
 #stage.playSpace .sitting canvas{clip-path:inset(0 0 18%);translate:0 15%;animation:none}
