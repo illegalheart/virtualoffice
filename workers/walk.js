@@ -1,3 +1,4 @@
+const speechDuration=60000
 let floorLive=null
 const held=new Set()
 function unmountSpace(){
@@ -6,6 +7,8 @@ function unmountSpace(){
  cancelAnimationFrame(f.frame)
  f.text=$('speech')?.value||''
  f.focus=document.activeElement===$('speech')
+ f.profileFocus=f.profileForm?.contains(document.activeElement)?document.activeElement:null
+ if(f.profileFocus?.id==='quickNote')f.profileSelection=[f.profileFocus.selectionStart,f.profileFocus.selectionEnd]
  f.near=$('nearby')?.checked
  f.active=false
  held.clear()
@@ -62,17 +65,25 @@ function spacePacket(m){
   }
  }
  if(m.type==='walk')setJourney(f.avatars.get(m.id),m.pos,m.route)
+ if(m.type==='eraseSpeech'){
+  const a=f.avatars.get(m.id)
+  if(a)clearWords(a)
+  document.querySelectorAll('[data-speaker]').forEach(row=>{if(row.dataset.speaker===String(m.id))row.remove()})
+  if(m.id===uid)toast('自分の発言を消しました')
+  return
+ }
  if(m.type==='say'){
   const a=f.avatars.get(m.id)
   const text=(m.near?'近く · ':'')+m.text
-  if(f.office)areaLine(m.id,text,10000)
-  if(a)showWords(a,{text,until:performance.now()+10000})
+  if(f.office)areaLine(m.id,text,speechDuration)
+  if(a)showWords(a,{text,until:performance.now()+speechDuration})
   else if(person(m.id)){
    const bar=room.querySelector('.talkBar')
    const line=document.createElement('div')
+   line.dataset.speaker=m.id
    line.textContent=display(person(m.id))+'　'+text
    bar?.prepend(line)
-   setTimeout(()=>line.remove(),10000)
+   setTimeout(()=>line.remove(),speechDuration)
   }
  }
 }
@@ -149,9 +160,17 @@ function mountTalk(anchor,last,hint,allowNear){
   bar.className='talkBar'
   bar.innerHTML='<div class="row quick">'+['👍','👏','😂','❤️','🙋','☕','👋','💡'].map(e=>'<button type=button>'+e+'</button>').join('')+'<label><input type=checkbox id=nearby>近くの人だけ</label></div><form class=row><input id=speech autocomplete=off maxlength=100 aria-label="その場で発言" placeholder="簡易チャットを入力"><button class=primary>送信</button></form><small></small>'
   anchor.after(bar)
+  const clear=document.createElement('button')
+  clear.type='button'
+  clear.className='eraseSpeech'
+  clear.textContent='発言を消す'
+  clear.title='この場所で表示中の自分の簡易チャットを全員の画面から消します'
+  clear.onclick=()=>sendSpace('eraseSpeech')
+  bar.querySelector('form').append(clear)
   if(!allowNear)bar.querySelector('label').remove()
-  bar.querySelector('small').textContent=hint+'　・　10秒間表示、履歴に残りません'
+  bar.querySelector('small').textContent=hint+'　・　最後の発言から1分間表示、履歴に残りません'
   bar.querySelector('form').setAttribute('aria-label','簡易チャット')
+  mountQuickProfile(bar,last)
   const input=$('speech')
   input.value=last?.text||''
   if(allowNear)$('nearby').checked=!!last?.near
@@ -298,9 +317,9 @@ function openArea(){
  if(!key)return
  const meeting=key.includes(':m')
  modal(spotLabel(key.split(':')[1])+' の会話',`
- <small>同じエリアの人だけに表示されます。発言は10秒で消えます。</small>
+ <small>同じエリアの人だけに表示されます。発言は1分で消えます。</small>
  <div id="areaFeed" aria-live="polite"></div>
- <form class="row areaInput" id="areaSend"><input autocomplete="off" required maxlength="100" placeholder="ひとこと入力"><button class="primary">送信</button></form>
+ <form class="row areaInput" id="areaSend"><input autocomplete="off" required maxlength="100" placeholder="ひとこと入力"><button class="primary">送信</button><button type="button" class="eraseSpeech">発言を消す</button></form>
  ${meeting?'<hr><b>オンライン会議</b><div id="areaLink"></div><form class="row areaInput" id="shareMeet"><input type="url" autocomplete="off" maxlength="1500" required placeholder="Teams・Meet などの https://…"><button>共有</button></form><small>共有者が退出するとリンクは消えます。開く前に接続先をご確認ください。</small>':''}`)
  $('areaFeed').dataset.key=key
  const bind=(form,type)=>form.onsubmit=e=>{
@@ -314,6 +333,7 @@ function openArea(){
   if(sendSpace(type,{text})){field.value='';field.focus()}
  }
  bind($('areaSend'),'say')
+ $('areaSend').querySelector('.eraseSpeech').onclick=()=>{if(areaKey()===key)sendSpace('eraseSpeech')}
  if(meeting){bind($('shareMeet'),'meeting');sendSpace('meeting')}
  $('areaSend').elements[0].focus()
  for(const [id,a] of floorLive.avatars)if(a.message)areaLine(id,a.message.text,a.message.until-performance.now())
@@ -322,6 +342,7 @@ function areaLine(id,text,ms){
  const feed=$('areaFeed')
  if(!box.open||!feed||feed.dataset.key!==areaKey()||ms<=0)return
  const row=document.createElement('div')
+ row.dataset.speaker=id
  row.textContent=display(person(id))+'　'+text
  feed.append(row)
  feed.scrollTop=feed.scrollHeight
@@ -357,3 +378,66 @@ for(const ev of ['pointerdown','keydown','wheel','touchstart','pointermove'])win
  if(!activityTimer)activityTimer=setTimeout(()=>{activityTimer=0;reportInput()},30000)
 },{passive:true})
 window.addEventListener('pagehide',reportInput)
+
+function localReturnTime(t){
+ return t?new Date(t-new Date(t).getTimezoneOffset()*60000).toISOString().slice(0,16):''
+}
+function mountQuickProfile(bar,last){
+ const old=last?.profileForm
+ const form=old||document.createElement('form')
+ floorLive.profileForm=form
+ if(!old){
+  form.className='quickProfile'
+  form.setAttribute('aria-label','ひとこと・戻り予定の編集')
+  form.innerHTML=`<label>ひとこと（60文字まで）<input name="note" id="quickNote" maxlength="60" autocomplete="off" placeholder="メンバーに表示するひとこと"></label>
+   <label>戻り予定（任意）<input name="until" id="quickUntil" type="datetime-local"></label>
+   <button type="button" class="removeReturn">予定を削除</button>
+   <button type="submit" class="primary">保存</button>`
+ }
+ bar.append(form)
+ const note=form.elements.note,until=form.elements.until,clear=form.querySelector('.removeReturn')
+ const save=form.querySelector('[type=submit]')
+ function sync(force=false){
+  for(const [field,value] of [[note,me().note||''],[until,localReturnTime(me().until)]]){
+   if(force||field.value===field.defaultValue||field.value===value){
+    field.defaultValue=value
+    if(field.value!==value)field.value=value
+   }
+  }
+  clear.disabled=form.busy||(!until.value&&!me().until)
+ }
+ sync()
+ if(last?.profileFocus&&form.contains(last.profileFocus)){
+  last.profileFocus.focus({preventScroll:true})
+  if(last.profileFocus===note)note.setSelectionRange(...last.profileSelection)
+ }
+ form.oninput=()=>{clear.disabled=form.busy||(!until.value&&!me().until)}
+ async function commit(patch){
+  if(form.busy)return
+  form.busy=true
+  save.disabled=clear.disabled=note.readOnly=until.readOnly=true
+  try{
+   await update('quickProfile',patch)
+   if('note' in patch||patch.until)sync(true)
+   else until.value=until.defaultValue=''
+   toast('note' in patch||patch.until?'ひとこと・戻り予定を保存しました':'戻り予定を削除しました')
+  }catch(e){alert(e.message)}
+  finally{form.busy=save.disabled=note.readOnly=until.readOnly=false;sync()}
+ }
+ clear.onclick=()=>{
+  if(me().until)commit({until:0})
+  else{until.value='';form.oninput()}
+ }
+ form.onsubmit=e=>{
+  e.preventDefault()
+  const t=until.value?new Date(until.value).getTime():0
+  if(until.value&&(!(t>Date.now())||t>Date.now()+365*86400000)){
+   alert('1年以内の未来の日時を指定してください');until.focus();return
+  }
+  const patch={}
+  if(note.value!==note.defaultValue)patch.note=note.value.trim()
+  if(until.value!==until.defaultValue)patch.until=t
+  if(Object.keys(patch).length===0)return toast('変更はありません')
+  commit(patch)
+ }
+}

@@ -502,12 +502,13 @@ export class Office {
     const room=this.officeLocation(user,today);
     if(!room||room!==b.room)return;
     this.throttle("say"+id,12,10000);
-    const text=str(b.text,100);
-    if(!text)return;
-    const near=!!b.near && room.endsWith(":desk");
+    const erase=b.type==="eraseSpeech";
+    const text=erase?"":str(b.text,100);
+    if(!erase&&!text)return;
+    const near=!erase && !!b.near && room.endsWith(":desk");
     const large=this.capacity(user.g)===40;
     const [x,y]=deskPoint(user.seat,large);
-    const now=Date.now(),packet=JSON.stringify({type:"say",id,room,text,near,now});
+    const now=Date.now(),packet=JSON.stringify({type:b.type,id,room,text,near,now});
     for(const ws of this.ctx.getWebSockets()){
       const other=ws.deserializeAttachment(),peer=this.data.people[other?.uid];
       if(!other||other.exp<=now||ws.readyState>1||this.officeLocation(peer,today)!==room)continue;
@@ -523,7 +524,7 @@ export class Office {
     if(["activity","walk","say","meeting"].includes(b.type))this.touch(att.uid);
     if(b.type==="activity")return;
     if(b.type==="meeting")return this.meeting(ws,att,b);
-    if(b.type==="say" && typeof b.room==="string" && b.room.startsWith("g"))return this.officeSpeech(att,b);
+    if((b.type==="say"||b.type==="eraseSpeech") && typeof b.room==="string" && b.room.startsWith("g"))return this.officeSpeech(att,b);
     const id=att.uid, user=this.data.people[id], room=b.room;
     if (!Object.hasOwn(spaces,room) || !user || user.deleted || user.suspended ||
         user.spot!=="s:"+room || att.exp<=Date.now()) return;
@@ -549,6 +550,9 @@ export class Office {
       const route=makeRoute(s,origin,pos,now,!!b.fast);
       for(const peer of sockets)if(peer.att.uid===id)peer.ws.serializeAttachment({...peer.att,room,pos,route});
       packet={type:"walk",room,id,pos,route,now,fast:!!b.fast};
+    }else if(b.type==="eraseSpeech"){
+      this.throttle("say"+id,12,10000);
+      packet={type:"eraseSpeech",room,id,now};
     }else if(b.type==="say"){
       this.throttle("say"+id,12,10000);
       const text=str(b.text,100);
@@ -874,6 +878,18 @@ export class Office {
         check(x.g === b.group && !data.people.some((y) => y.g === x.g && y.seat === seat),
           "選択した席は使用中です。別の席を選んでください");
         x.seat = seat; data.rev = (data.rev || 0) + 1; this.persist();
+      }
+      if (op === "quickProfile") {
+        const patch={};
+        if (Object.hasOwn(b,"note")) patch.note=str(b.note,60);
+        if (Object.hasOwn(b,"until")) {
+          check(b.until===0 || (Number.isSafeInteger(b.until) && b.until>now && b.until<=now+365*86400000),
+            "1年以内の未来の日時を指定してください");
+          patch.until=b.until;
+        }
+        check(Object.keys(patch).length>0);
+        Object.assign(x,patch);
+        this.persist();
       }
       if (op === "profile") {
         const z = b.value;

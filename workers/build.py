@@ -270,6 +270,8 @@ def build_assets():
     ]:
         assert app.count(old)==1,old
         app=app.replace(old,new)
+    assert app.count("<small>予定時刻にひとこと")==1
+    app=app.replace("<small>予定時刻にひとこと", """<button type=button class=removeReturn onclick="document.getElementById(&quot;until&quot;).value=&quot;&quot;">戻り予定を削除</button><small>変更は保存後に反映されます。</small><small>予定時刻にひとこと""")
     app=resource("interiors.js")+"\n"+app
     app=resource("notifications.js")+"\n"+app
     return {

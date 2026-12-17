@@ -197,6 +197,17 @@ eq("dm sent, in own messages", r.body.messages.map((m) => m.body), ["個別で�
 // プロフィール更新
 r = await api("profile", { value: { mode: 1, fav: [0], hair: 1, tint: 2, shirt: 3, glasses: 0, place: "自宅", pref: "通常", note: "集中してます" } });
 eq("profile note", r.body.people[1].note, "集中してます");
+{
+ const until=Date.now()+3600000;
+ const quick=async patch=>(await api("quickProfile",patch)).body.people[1];
+ const saved=await quick({note:"外出中",until,mode:4});
+ eq("quick fields only",[saved.note,saved.until,saved.mode],["外出中",until,1]);
+ eq("quick reject past",(await api("quickProfile",{note:"fail",until:1})).status,400);
+ eq("quick reject long",(await api("quickProfile",{note:"x".repeat(61)})).status,400);
+ const cleared=await quick({until:0});
+ eq("clear only return time",[cleared.until,cleared.note],[0,"外出中"]);
+ await quick({note:r.body.people[1].note});
+}
 eq("profile mode", r.body.people[1].mode, 1);
 {
   const value={...r.body.people[1],head:45,hand:24,neck:24,shoes:24};
@@ -284,6 +295,9 @@ eq("login uid 0", r.body.uid, 0);
   eq("reject forged or unsafe link",demo.meetings.size,0);
   meet("g0:m0","https://meet.google.com/test");
   eq("meeting link only goes to participants",counts(),[4,2,1,2,0]);
+  demo.webSocketMessage(peers[0],JSON.stringify({type:"eraseSpeech",id:3,room:"g0:m0"}));
+  eq("only erase own speech",JSON.parse(peers[3].sent.at(-1)).id,0);
+  eq("erase confined to meeting",counts(),[5,2,1,3,0]);
   demo.clearSpace(0);
   eq("link removed on exit",demo.meetings.size,0);
   const now=Date.now();

@@ -71,3 +71,15 @@
 .areaInput input{min-width:0;flex:1}
 #areaLink a{display:block;font-weight:bold;margin:6px 0}
 .talkBar .areaButton{background:#e1f8ef;color:#096053;border-color:#57bca6;font-size:13px}
+.quickProfile{display:flex;flex-wrap:wrap;align-items:end;gap:8px;border-top:1px solid #dfe7f3;margin-top:8px;padding-top:8px}
+.quickProfile label{display:grid;gap:4px;min-width:0;margin:0;flex:1 1 200px;font-size:12px;color:#344d70}
+.quickProfile label:first-child{flex:2 1 200px}
+.quickProfile input{width:100%;min-width:0;height:38px;padding:6px 9px;font-size:14px}
+.quickProfile button,.removeReturn{height:38px;padding:6px 11px;font-size:13px}
+.removeReturn{color:#a32f38}
+.removeReturn:disabled{opacity:.5;color:#53627b}
+#box .removeReturn{margin:4px 0 8px}
+@media(max-width:560px){.quickProfile label:first-child{flex-basis:100%}.quickProfile label:nth-child(2){flex-basis:100%}.quickProfile button{flex-grow:1!important}}
+.eraseSpeech{color:#a12e41;border-color:#efc9ce;background:#fff8f8;white-space:nowrap;font-size:13px;padding:9px}
+.eraseSpeech:hover{background:#ffe9ec}
+@media(max-width:460px){.talkBar form.row,.areaInput{flex-wrap:wrap}#speech,#areaSend input{flex-basis:100%}}
