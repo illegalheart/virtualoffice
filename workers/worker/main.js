@@ -920,7 +920,7 @@ export class Office {
           return { ...u, name: n, g, seat };
         });
         this.data = {
-          names, themes: themes.map((t) => num(t, 2)), sizes,
+          names, themes: themes.map((t,i) => num(t, sizes[i]===4?4:15)), sizes,
           posts: posts.map((v) => ({ title: str(v.title, 60), body: str(v.body, 350), g: v.g === -1 ? -1 : num(v.g, names.length) })),
           people: users, rev: b.rev + 1,
         };
@@ -1078,6 +1078,10 @@ export default {
           "Cache-Control": "no-cache",
         },
       });
+    if (/^\/office-(standard-([2-9]|1[0-4])|wide-[23])\.png$/.test(path)) {
+      const img=await env.IMAGES.get("virtualoffice-interior-"+path.slice(1),"arrayBuffer");
+      return new Response(img,{status:img?200:404,headers:{...base,"Content-Type":"image/png","Cache-Control":img?"private, max-age=604800":"no-store"}});
+    }
     if (path === "/0.png" || path === "/1.png" || path === "/2.png" ||
         /^\/shared-(cafeteria|rooftop|server)\.png$/.test(path)) {
       const prefix = path.startsWith("/shared-") ? "virtualoffice-front1-" : "virtualoffice-";

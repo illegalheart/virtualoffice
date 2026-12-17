@@ -22,3 +22,4 @@
  #stage.large .zoneLabel>span:first-child{display:none}
  #stage.large .zoneLabel>span:last-child{padding:0 2px!important}
 }
+.interiorPreview{display:block;width:100%;height:auto;max-height:190px;object-fit:contain;background:#f3f7fd;border-radius:12px;margin:8px auto 14px}

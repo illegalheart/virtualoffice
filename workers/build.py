@@ -258,6 +258,19 @@ def build_assets():
     app=app[:start]+app[end:]
     app=app.replace("function render(){", """function render(){
  if(box.open&&$('areaFeed')&&($('areaFeed').dataset.key!==areaKey()||!areaKey().startsWith('g'+g+':')))box.close()""")
+    assert app.count("['都会風','北欧風']")==2
+    app=app.replace("['都会風','北欧風']","interiors")
+    for old,new in [
+        ("theme=data.themes[g],pos", "theme=data.themes[g]===1?1:0,pos"),
+        ("""<img src="'+(data.sizes&&data.sizes[i]===4?'2':data.themes[i])+'.png?v=20261216b">""","""<img loading="lazy" src="'+roomImage(data.themes[i],data.sizes?.[i]===4)+'">"""),
+        ("background-image:url(2.png?v=20261216b)","background-image:url('+roomImage(data.themes[g],true)+')"),
+        ("background-image:url('+theme+'.png?v=20261216b)","background-image:url('+roomImage(data.themes[g],false)+')"),
+        ("function adminBody(){","function adminBody(){renderAdminBody();bindInterior('theme','gsize')}\nfunction renderAdminBody(){"),
+        ("function newGroup(){","function newGroup(){startGroupForm();if($('newTheme'))bindInterior('newTheme','newSize')}\nfunction startGroupForm(){"),
+    ]:
+        assert app.count(old)==1,old
+        app=app.replace(old,new)
+    app=resource("interiors.js")+"\n"+app
     app=resource("notifications.js")+"\n"+app
     return {
         "index.html": open(os.path.join(TEAM, "index.html"), encoding="utf-8").read(),
