@@ -113,6 +113,58 @@ eq("master uid 0", r.body.uid, 0);
 eq("master role", r.body.role, "master");
 eq("not first anymore", r.body.first, false);
 
+// Google Workspace: production-like redirects, mocked token and Chat API
+{
+  const prev = globalThis.fetch;
+  const scope = "https://www.googleapis.com/auth/chat.users.availability";
+  const url = "https://chat.googleapis.com/v1/users/me/availability";
+  office.cfg.google = {id:"client", secret:"secret"};
+  office.enabled.push("google");
+  const oauth = async args => api("oauth", {provider:"google", ...args});
+  eq("write requires login", (await api("oauth",{provider:"google",write:true,sync:true},false)).status,400);
+  const scopes = async args => new URL((await oauth(args)).body.url).searchParams.get("scope");
+  eq("login does not request Chat", (await scopes({})).includes("chat."),false);
+  eq("read only", (await scopes({sync:true})).endsWith(scope+".readonly"),true);
+  const query = new URL((await oauth({sync:true,write:true})).body.url).searchParams;
+  eq("write without DM",query.get("scope"),"openid profile email "+scope);
+  const state=query.get("state"), writes=[];
+  let status={state:"ACTIVE"};
+  globalThis.fetch=async (u,opts)=>{
+    if(u==="https://oauth2.googleapis.com/token") return Response.json({access_token:"mock",scope});
+    if(u==="https://openidconnect.googleapis.com/v1/userinfo") return Response.json({sub:"user"});
+    if(u===url) return Response.json(status);
+    if(u===url+"?updateMask=customStatus" && opts.method==="PATCH"){
+      const v=JSON.parse(opts.body);
+      writes.push(v);
+      status={state:"ACTIVE",...v};
+      return Response.json(status);
+    }
+    throw Error("unexpected endpoint");
+  };
+  const result=await office.fetch(new Request(query.get("redirect_uri")+"?code=test&state="+state,{headers:{Cookie:cookie+"; dotFlow="+state}}));
+  eq("Google callback",result.status,303);
+  cookie=result.headers.get("set-cookie").match(/dotSession=[^;]+/)[0];
+  const source=office.sources.get(0);
+  eq("write consent",source.write,true);
+  async function change(mode){
+    await api("profile",{value:{...office.data.people[0],mode}});
+    await source.pending;
+  }
+  await change(3);
+  eq("break with expiry",writes[0]?.customStatus?.text==="休憩中" && Date.parse(writes[0]?.customStatus?.expireTime)>Date.now(),true);
+  await change(3);
+  await change(1);
+  eq("clear once",writes.map(v=>!!v.customStatus),[true,false]);
+  status.customStatus={text:"private"};
+  await change(3);
+  await change(-1);
+  eq("preserve existing status",writes.length,2);
+  await api("unlink",{provider:"google"});
+  office.enabled.pop();
+  delete office.cfg.google;
+  globalThis.fetch=prev;
+}
+
 // 状態取得 (ポーリング相当)
 r = await api("state");
 eq("state people 1", r.body.people.length, 1);

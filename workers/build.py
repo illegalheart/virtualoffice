@@ -244,6 +244,13 @@ def build_assets():
     ]:
         assert app.count(old)==(2 if "class=\"quote" in old else 1),old
         app=app.replace(old,new)
+    for old,new in [
+        ("+(isGoogle?btn(", """+(p==='google'?btn(data.googleWrite?'休憩の反映中（再認証）':'在席取得と休憩の反映を許可','write')+'<small>Google Chat に休憩中を最大30分表示します。連携は認証期限まで有効です。</small>'+(data.googleNotice?'<p>'+esc(data.googleNotice)+'</p>':''):'')+(isGoogle?btn("""),
+        ("provider,sync:method==='sync'", "provider,write:method==='write',sync:method==='sync'||method==='write'"),
+        ("method==='sync'?'在席を自動", "method==='write'?'在席を自動に戻し、休憩時に Google Chat に「☕ 休憩中」を最大30分表示します。':method==='sync'?'在席を自動"),
+    ]:
+        assert app.count(old)==1,old
+        app=app.replace(old,new)
     app=resource("notifications.js")+"\n"+app
     return {
         "index.html": open(os.path.join(TEAM, "index.html"), encoding="utf-8").read(),

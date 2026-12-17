@@ -81,6 +81,7 @@ function contactType(p, val) {
   } catch {}
   return "";
 }
+const availabilityWrite = "https://www.googleapis.com/auth/chat.users.availability";
 const googleChatScope = "https://www.googleapis.com/auth/chat.spaces.create";
 const isG = (p) => p === "google" || p === "gmail";
 function worksState(v) {
@@ -107,7 +108,7 @@ export class Office {
       const secret = env["OAUTH_" + p.toUpperCase() + "_SECRET"];
       if (id && secret) cfg[p] = { id, secret };
     }
-    cfg.gmail ??= cfg.google;
+    // Workspace clients are internal. Personal Google requires separate credentials.
     cfg.personal ??= cfg.microsoft;
     this.cfg = cfg;
     this.enabled = Object.keys(providers).filter((p) => cfg[p]?.id && cfg[p]?.secret);
@@ -260,6 +261,41 @@ export class Office {
       s.auto = ({ ACTIVE: 0, IDLE: 7, AWAY: 7, DO_NOT_DISTURB: 5, Available: 0, Busy: 5, DoNotDisturb: 5, Away: 7, BeRightBack: 7, Offline: 8, InAMeeting: 2, InACall: 6, InAConferenceCall: 6, Presenting: 5 })[v.state || (["InAMeeting", "InACall", "InAConferenceCall", "Presenting"].includes(v.activity) ? v.activity : v.availability)] ?? 9;
     } catch { s.auto = 9; } finally { s.busy = false; }
   }
+  async updateBreak(uid, s) {
+    const active = () => this.sources.get(uid) === s && s.write && s.p === "google" && s.exp > Date.now();
+    if (!active()) return;
+    const url = providers.google[4];
+    const resting = () => this.data.people[uid].mode === 3;
+    const start = resting();
+    s.notice = "";
+    if (!start && !s.breakUntil) return;
+    try {
+      const current = await this.getJSON(url, s.token);
+      if (!active() || start !== resting()) return;
+      const old = current.customStatus;
+      if (start && (old || current.state === "DO_NOT_DISTURB")) {
+        s.notice = "Google Chat の既存の状態を優先しました";
+        return;
+      }
+      if (!start && (old?.text !== "休憩中" || old.emoji?.unicode !== "☕" ||
+          Date.parse(old.expireTime) !== s.breakUntil)) {
+        s.breakUntil = 0;
+        return;
+      }
+      const until = Math.floor(Date.now()/1000)*1000 + 1800000;
+      const body = {name:"users/me/availability"};
+      if (start) body.customStatus = {text:"休憩中", emoji:{unicode:"☕"}, expireTime:new Date(until).toISOString()};
+      const r = await timeoutFetch(url + "?updateMask=customStatus", {
+        method:"PATCH", headers:{Authorization:"Bearer " + s.token, "Content-Type":"application/json"},
+        body: JSON.stringify(body)
+      }, 8500);
+      if (!r.ok) throw Error();
+      s.breakUntil = start ? until : 0;
+      s.notice = start ? "Google Chat に休憩中を表示しました（最大30分）" : "Google Chat の休憩表示を解除しました";
+    } catch {
+      s.notice = "Google Chat の更新に失敗しました。連携設定をご確認ください";
+    }
+  }
   async googleDM(id, email) {
     const a = this.chatTokens.get(id);
     if (!a || a.exp <= Date.now()) return "";
@@ -331,6 +367,8 @@ export class Office {
       rev: cur.rev || 0, messages,
       links: this.all("SELECT provider FROM links WHERE id=?", uid).map((y) => y.provider),
       source: this.sources.get(uid)?.p || "",
+      googleWrite: !!this.sources.get(uid)?.write && this.sources.get(uid).exp > now,
+      googleNotice: this.sources.get(uid)?.notice || "",
     };
   }
 
@@ -543,6 +581,7 @@ export class Office {
         }, 12000);
         check(r.ok, "認証できませんでした");
         const t = await r.json(), user = await this.getJSON(info, t.access_token);
+        if (a.write) check(t.scope?.split(" ").includes(availabilityWrite), "在席の書き込みが許可されませんでした");
         user.sub = user.sub || user.userId;
         check(typeof user.sub === "string" && user.sub.length);
         let id = this.one("SELECT id FROM links WHERE provider=? AND sub=?", p, user.sub)?.id;
@@ -576,6 +615,7 @@ export class Office {
         if (a.sync) {
           owner.mode = -1; this.persist();
           const s = { p, token: t.access_token, auto: 9, exp: Date.now() + Number(t.expires_in || 3600) * 1000, last: Date.now() };
+          s.write = a.write === true && p === "google";
           this.sources.set(id, s);
           await this.refresh(s);
         }
@@ -603,14 +643,16 @@ export class Office {
         const state = token(), verifier = token();
         const sync = !!(x && b.sync && p !== "personal" && providers[p][4]);
         const dm = !!(x && b.dm && isG(p));
+        const write = b.write === true;
+        check(!write || (sync && p === "google" && !dm), "本人設定から連携してください");
         this.run("INSERT INTO oauth_states VALUES(?,?,?)", state,
-          JSON.stringify({ uid, p, verifier, sync, dm }), now + 300000);
+          JSON.stringify({ uid, p, verifier, sync, dm, write }), now + 300000);
         headers.append("Set-Cookie", cookie("dotFlow", state, 300));
         return json({ url: providers[p][0] + "?" + new URLSearchParams({
           client_id: this.cfg[p].id, redirect_uri: origin + "/callback/" + p,
           response_type: "code",
           scope: p === "works" ? "user.read" : p === "line" ? "profile"
-            : "openid profile email" + (sync ? " " + providers[p][3] : "") + (dm ? " " + googleChatScope : ""),
+            : "openid profile email" + (sync ? " " + (write ? availabilityWrite : providers[p][3]) : "") + (dm ? " " + googleChatScope : ""),
           state,
           ...(p === "works" ? {} : { code_challenge: await digest(verifier), code_challenge_method: "S256" }),
           ...(["line", "works"].includes(p) ? {} : { prompt: "select_account" }),
@@ -756,7 +798,7 @@ export class Office {
       }
       if (op === "profile") {
         const z = b.value;
-        const previousSpot=x.spot;
+        const previousSpot=x.spot, wasResting=x.mode===3;
         check([-1, 0, 1, 2, 3, 4, 5, 6, 7].includes(z.mode) && Array.isArray(z.fav) && z.fav.every((i) => data.people[i]));
         const until = Number(z.until || 0);
         check(!until || (until > now && until <= now + 365 * 86400000));
@@ -770,6 +812,11 @@ export class Office {
         });
         if(previousSpot!==x.spot)this.clearSpace(uid);
         this.persist();
+        const source = this.sources.get(uid);
+        if (source?.write && wasResting !== (x.mode===3)) {
+          source.pending = (source.pending || Promise.resolve()).then(() => this.updateBreak(uid, source));
+          this.ctx.waitUntil(source.pending.then(() => this.broadcast(id => id === uid)));
+        }
       }
       if (op === "manage") {
         check(manager, "管理者のみ操作できます");
