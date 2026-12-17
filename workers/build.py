@@ -210,10 +210,23 @@ def build_assets():
     ]:
         assert app.count(old) == (2 if old.startswith("idx>=") else 1), old
         app = app.replace(old, new)
+    for old, new in [
+        ("  paint();old={};return", "  paint();mountSpace(sh,joined,occ);old={};return"),
+        ("function render(){", "function render(){\n unmountSpace()"),
+        ("else if(m.type==='presence')applyPresence(m)", "else if(m.type==='presence')applyPresence(m);else spacePacket(m)"),
+        ("liveSocket.onopen=()=>{liveRetry=1000}", "liveSocket.onopen=()=>{liveRetry=1000;syncSpace()}"),
+        ("liveSocket.onclose=()=>{", "liveSocket.onclose=e=>{if(e.code===4001){location.reload();return}"),
+        ("let i=g<0?me().g:g;modal('オフィス管理',", """let i=g<0||g>=100?me().g:g;modal('オフィス管理','<button class=wide onclick="accessPanel()">アカウント管理・PW再設定</button>'+"""),
+        (" $('auth').onsubmit=", """ if(!reg&&!config.first)article.insertAdjacentHTML('beforeend','<button class=wide onclick="forgot()">パスワードを忘れた方</button>')
+ $('auth').onsubmit="""),
+    ]:
+        assert app.count(old)==1, old
+        app=app.replace(old,new)
+    app = resource("spaces.js")+"\n"+resource("walk.js")+"\n"+resource("access.js")+"\n"+app
     return {
         "index.html": open(os.path.join(TEAM, "index.html"), encoding="utf-8").read(),
         "app.js": app,
-        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css"),
+        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css"),
     }
 
 
@@ -229,6 +242,7 @@ def main() -> None:
     gate_hash = hashlib.sha256(gate.encode()).hexdigest()
 
     main_js = open(os.path.join(ROOT, "worker", "main.js"), encoding="utf-8").read()
+    main_js = main_js.replace("/*SPACE_RULES*/", open(os.path.join(ROOT, "spaces.js"), encoding="utf-8").read())
     assert main_js.count("/*__ASSETS__*/{}") == 1
     assert main_js.count("__SETUP_HASH__") == 1
     assert main_js.count("__GATE_HASH__") == 1

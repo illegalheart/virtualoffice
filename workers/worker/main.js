@@ -16,6 +16,7 @@
 //   フォールバックは元と同じ)。未設定のサービスは無効 (enabled に出ない)。
 // - origin はリクエストURLから動的に取得 (workers.dev / 独自ドメインどちらでも動く)。
 
+/*SPACE_RULES*/
 const ASSETS = /*__ASSETS__*/{};
 const SETUP_HASH = "__SETUP_HASH__";
 
@@ -134,6 +135,8 @@ export class Office {
       `CREATE TABLE IF NOT EXISTS role_changes(
      id INTEGER PRIMARY KEY,actor INTEGER NOT NULL,target INTEGER NOT NULL,role TEXT NOT NULL,at INTEGER NOT NULL
     );`,
+      `CREATE TABLE IF NOT EXISTS recovery(uid INTEGER PRIMARY KEY,actor INTEGER,hash TEXT,exp INTEGER);`,
+      `CREATE TABLE IF NOT EXISTS account_log(id INTEGER PRIMARY KEY,actor INTEGER,target INTEGER,action TEXT,at INTEGER);`,
       `CREATE TABLE IF NOT EXISTS sessions(sid TEXT PRIMARY KEY,uid INTEGER,exp INTEGER);`,
       `CREATE TABLE IF NOT EXISTS invites(code TEXT PRIMARY KEY,issuer INTEGER,g INTEGER,exp INTEGER);`,
       `CREATE TABLE IF NOT EXISTS oauth_states(state TEXT PRIMARY KEY,body TEXT,exp INTEGER);`,
@@ -158,12 +161,78 @@ export class Office {
   roleOf(id) { return this.one("SELECT role FROM office_roles WHERE uid=?", id)?.role || "member"; }
   capacity(g) { return this.data.sizes?.[g] === 4 ? 40 : 10; }
 
+  revoke(id) {
+    this.run("DELETE FROM sessions WHERE uid=?", id);
+    this.run("DELETE FROM invites WHERE issuer=?", id);
+    this.run("DELETE FROM recovery WHERE uid=? OR actor=?", id,id);
+    this.sources.delete(id); this.seen.delete(id); this.chatTokens.delete(id);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws.deserializeAttachment()?.uid !== id) continue;
+      try { ws.close(4001,"session ended"); } catch {}
+    }
+  }
+  audit(actor, target, action) {
+    this.run("INSERT INTO account_log(actor,target,action,at) VALUES(?,?,?,?)",actor,target,action,Date.now());
+  }
+  async resetPassword(b, ip) {
+    this.throttle("reset:"+ip, 8, 900000);
+    const email=str(b.email,160).toLowerCase(), password=str(b.password,150);
+    check(password.length>=10,"パスワードは10文字以上です");
+    const invalid="メールアドレス、コードまたは有効期限を確認してください";
+    const codeHash=await sha256hex(str(b.code,80));
+    const read=()=>this.one("SELECT r.* FROM recovery r JOIN auth a ON a.id=r.uid WHERE a.email=? AND r.exp>?",email,Date.now());
+    const rec=read();
+    check(rec && timingSafeEqual(rec.hash,codeHash),invalid);
+    const salt=token(),hash=await hashPw(password,salt);
+    this.ctx.storage.transactionSync(()=>{
+      const current=read();
+      check(current && timingSafeEqual(current.hash,codeHash),invalid);
+      this.run("UPDATE auth SET hash=?,salt=? WHERE id=?",hash,salt,rec.uid);
+      this.run("DELETE FROM recovery WHERE uid=?",rec.uid);
+      this.run("DELETE FROM sessions WHERE uid=?",rec.uid);
+      this.audit(rec.actor,rec.uid,"reset");
+    });
+    this.revoke(rec.uid);
+    this.broadcast();
+    return {ok:true};
+  }
+  async manageAccess(b, uid, sid) {
+    const target=num(b.target,this.data.people.length), op=b.action;
+    this.throttle("access:"+uid,10,60000);
+    const auth=this.one("SELECT salt,hash FROM auth WHERE id=?",uid);
+    const h=await hashPw(str(b.confirm,150),auth.salt);
+    check(timingSafeEqual(h,auth.hash) && this.one("SELECT uid FROM sessions WHERE sid=? AND exp>?",sid,Date.now())?.uid===uid,"本人のパスワードを確認してください");
+    const code=token().slice(0,24),hash=await sha256hex(code);
+    const role=this.roleOf(uid), other=this.roleOf(target), user=this.data.people[target];
+    const rescue=op==="rescue" && uid===target && role==="master";
+    check(!user.deleted && (rescue || (uid!==target && other!=="master" &&
+      (role==="master" || (role==="admin" && other==="member")))),"対象の権限を確認してください");
+    if (op==="issue" || rescue) {
+      check(!user.suspended,"停止を解除してから発行してください");
+      const exp=Date.now()+(rescue?90*86400000:900000);
+      this.run("INSERT OR REPLACE INTO recovery(uid,actor,hash,exp) VALUES(?,?,?,?)",target,uid,hash,exp);
+      this.audit(uid,target,op);
+      return {code,exp};
+    }
+    check(["suspend","resume","end"].includes(op));
+    if (op!=="end") {
+      user.suspended=op==="suspend";
+      this.persist();
+    }
+    if (op!=="resume") this.revoke(target);
+    this.audit(uid,target,op);
+    this.broadcast();
+    return {ok:true};
+  }
+
+
   changeRole(actor, b) {
     check(this.roleOf(actor) === "master", "マスターのみ変更できます");
     const id = num(b.target, this.data.people.length), old = this.roleOf(id);
     check(id !== actor && old !== "master" && this.one("SELECT id FROM auth WHERE id=?", id), "マスターの権限は変更できません");
     check(["admin", "member"].includes(b.role) && old !== b.role && old === b.previous, "権限が変更されています。最新の一覧で確認してください");
     this.ctx.storage.transactionSync(() => {
+      this.run("DELETE FROM recovery WHERE uid=? OR actor=?",id,id);
       if (b.role === "admin") this.run("INSERT INTO office_roles VALUES(?,'admin')", id);
       else this.run("DELETE FROM office_roles WHERE uid=? AND role='admin'", id);
       this.run("INSERT INTO role_changes(actor,target,role,at) VALUES(?,?,?,?)", actor, id, b.role, Date.now());
@@ -207,6 +276,7 @@ export class Office {
   cleanup(now) {
     if (now - this.lastCleanup < 60000) return;
     this.lastCleanup = now;
+    this.run("DELETE FROM recovery WHERE exp<?", now);
     this.run("DELETE FROM sessions WHERE exp<?", now);
     this.run("DELETE FROM invites WHERE exp<?", now);
     this.run("DELETE FROM oauth_states WHERE exp<?", now);
@@ -234,7 +304,7 @@ export class Office {
     const online = new Set(sockets.map(ws => ws.deserializeAttachment()?.uid));
     const today = day();
     return this.data.people.map(y => ({
-      id: y.id, mode: y.day === today ? y.mode : -1,
+      id: y.id, mode: y.suspended ? 8 : y.day === today ? y.mode : -1,
       auto: online.has(y.id) || now - this.seen.get(y.id) < 15000 ? this.sources.get(y.id)?.auto ?? 0 : 8,
       until: y.until && y.until > now ? y.until : 0
     }));
@@ -298,7 +368,70 @@ export class Office {
     if (!(await this.ctx.storage.getAlarm()))
       await this.ctx.storage.setAlarm(Date.now() + 60000);
   }
+  occupants(room) {
+    const users = new Map(), sockets = [], now = Date.now();
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment(), p=this.data.people[att?.uid];
+      if (!p || p.deleted || p.suspended || att.exp<=now || p.spot!=="s:"+room || ws.readyState>1) continue;
+      const pos=att.room===room && att.pos ? att.pos : spawnPoint(spaces[room],p.id);
+      users.set(p.id,pos);
+      sockets.push({ws,att});
+    }
+    return {users,sockets};
+  }
+  spaceEvent(ws,att,b) {
+    const id=att.uid, user=this.data.people[id], room=b.room;
+    if (!Object.hasOwn(spaces,room) || !user || user.deleted || user.suspended ||
+        user.spot!=="s:"+room || att.exp<=Date.now()) return;
+    const s=spaces[room], {users,sockets}=this.occupants(room), from=users.get(id);
+    if(!from)return;
+    if(b.type==="arrive"){
+      ws.serializeAttachment({...att,room,pos:from});
+      ws.send(JSON.stringify({type:"positions",room,items:[...users]}));
+      return;
+    }
+    let packet;
+    if(b.type==="walk"){
+      this.throttle("walk"+id,12,1000);
+      let {x,y,seat}=b;
+      const pos={x,y};
+      if(Number.isInteger(seat) && s.chairs[seat]){
+        if([...users].some(([i,p])=>i!==id&&p.seat===seat)){
+          ws.send(JSON.stringify({type:"busy",room})); return;
+        }
+        [pos.x,pos.y]=s.chairs[seat]; pos.seat=seat;
+      }else if(!canStand(s,x,y))return;
+      for(const peer of sockets)if(peer.att.uid===id)peer.ws.serializeAttachment({...peer.att,room,pos});
+      packet={type:"walk",room,id,pos,fast:!!b.fast};
+    }else if(b.type==="say"){
+      this.throttle("say"+id,12,10000);
+      const text=str(b.text,100);
+      if(!text)return;
+      packet={type:"say",room,id,text,near:!!b.near};
+    }else return;
+    const encoded=JSON.stringify(packet);
+    for(const peer of sockets){
+      const p=users.get(peer.att.uid);
+      if(packet.near && Math.hypot(p.x-from.x,p.y-from.y)>15)continue;
+      try { peer.ws.send(encoded); } catch {}
+    }
+  }
+  clearSpace(id) {
+    for (const ws of this.ctx.getWebSockets()){
+      const a=ws.deserializeAttachment();
+      if(a?.uid===id)ws.serializeAttachment({...a,room:null,pos:null});
+    }
+  }
+
   webSocketMessage(ws, message) {
+    const att=ws.deserializeAttachment();
+    if (!att || att.exp<=Date.now() || this.data.people[att.uid]?.suspended) { ws.close(4001,"session ended"); return; }
+    if (message!=="ping") {
+      if(typeof message!=="string" || message.length>800)return;
+      try { this.spaceEvent(ws,att,JSON.parse(message)); }
+      catch { try { ws.send(JSON.stringify({type:"slow"})); } catch {} }
+      return;
+    }
     const uid = ws.deserializeAttachment()?.uid;
     if (uid !== undefined) this.seen.set(uid, Date.now());
     if (message === "ping") { try { ws.send(JSON.stringify({ type: "pong" })); } catch {} }
@@ -331,9 +464,10 @@ export class Office {
     }
     const sid = cookies.dotSession;
     const sess = sid ? this.one("SELECT uid,exp FROM sessions WHERE sid=?", sid) : null;
-    const uid = sess && sess.exp > now ? sess.uid : null;
+    const uid = sess && !this.data.people[sess.uid]?.suspended && sess.exp > now ? sess.uid : null;
     const x = uid === null ? undefined : this.data.people[uid];
     const login = (id) => {
+      check(!this.data.people[id]?.suspended && !this.data.people[id]?.deleted,"ログインできません。管理者にお問い合わせください");
       const k = token();
       if (sid) this.run("DELETE FROM sessions WHERE sid=?", sid);
       this.run("INSERT INTO sessions VALUES(?,?,?)", k, id, Date.now() + 86400000);
@@ -376,6 +510,7 @@ export class Office {
         check(typeof user.sub === "string" && user.sub.length);
         let id = this.one("SELECT id FROM links WHERE provider=? AND sub=?", p, user.sub)?.id;
         if (x) {
+          check(this.one("SELECT uid FROM sessions WHERE sid=?",sid)?.uid===uid);
           if (a.dm || a.sync) {
             const previous = this.one("SELECT sub FROM links WHERE id=? AND provider=?", uid, p);
             check(!previous || previous.sub === user.sub, "先に連携済みの本人アカウントを選択してください");
@@ -386,6 +521,7 @@ export class Office {
         }
         check(id !== undefined, "未登録です。先に招待で参加し、本人設定から連携してください。");
         const owner = this.data.people[id];
+        check(!owner.suspended && !owner.deleted && (!x || this.one("SELECT uid FROM sessions WHERE sid=?",sid)?.uid===uid),"ログインし直してください");
         if (this.sources.get(id)?.p === p && (!a.dm || id !== uid)) this.sources.delete(id);
         if (this.chatTokens.get(id)?.p === p && (!a.sync || id !== uid)) this.chatTokens.delete(id);
         if (x) {
@@ -417,10 +553,13 @@ export class Office {
       check(text.length < 100000);
       const b = JSON.parse(text), op = b.op;
       const data = this.data;
+      if (x && (x.deleted || x.suspended || this.one("SELECT uid FROM sessions WHERE sid=?",sid)?.uid!==uid))
+        return json({error:"ログインし直してください"},401);
 
       if (op === "init")
         return json({ first: !data.people.length, local: false, enabled: this.enabled, uid, role: this.roleOf(uid) });
 
+      if (op === "resetPassword") return json(await this.resetPassword(b,request.headers.get("cf-connecting-ip")||"unknown"));
       if (op === "oauth") {
         const p = b.provider;
         check(this.enabled.includes(p));
@@ -447,7 +586,7 @@ export class Office {
         const u = this.one("SELECT * FROM auth WHERE email=?", email);
         if (op === "login") {
           const h = await hashPw(pw, u?.salt || "none");
-          check(u && timingSafeEqual(h, u.hash), "メールアドレスまたはパスワードが違います");
+          check(u && timingSafeEqual(h, this.one("SELECT hash FROM auth WHERE id=?",u.id)?.hash), "メールアドレスまたはパスワードが違います");
           login(u.id);
         } else {
           const name = str(b.name, 120);
@@ -488,6 +627,11 @@ export class Office {
       this.seen.set(uid, now);
       const role = this.roleOf(uid), manager = role === "master" || role === "admin";
 
+      if (op === "manageAccess" || op === "accessLog") {
+        check(manager,"管理者のみ操作できます");
+        if(op==="accessLog") return json(this.all("SELECT * FROM account_log ORDER BY id DESC LIMIT 50"));
+        return json(await this.manageAccess(b,uid,sid));
+      }
       if (op === "roleDirectory") {
         check(role === "master", "マスターのみアクセスできます");
         const users = this.all(`SELECT a.id,a.email,coalesce(r.role,'member') AS role FROM auth a
@@ -500,17 +644,13 @@ export class Office {
       if (op === "deleteUser") {
         check(manager, "管理者のみ操作できます");
         const target = num(b.target, data.people.length);
-        check(target !== uid && this.roleOf(target) !== "master" && !data.people[target].deleted,
+        check(target !== uid && (role==="master" || this.roleOf(target)==="member") && this.roleOf(target) !== "master" && !data.people[target].deleted,
           "マスターと自分は削除できません");
         // ログイン情報・権限・連携・セッション・発行した招待を消す
+        this.revoke(target);
         this.run("DELETE FROM auth WHERE id=?", target);
         this.run("DELETE FROM office_roles WHERE uid=?", target);
         this.run("DELETE FROM links WHERE id=?", target);
-        this.run("DELETE FROM sessions WHERE uid=?", target);
-        this.run("DELETE FROM invites WHERE issuer=?", target);
-        this.sources.delete(target); this.seen.delete(target); this.chatTokens.delete(target);
-        for (const ws of this.ctx.getWebSockets())
-          if (ws.deserializeAttachment()?.uid === target) { try { ws.close(1000, "deleted"); } catch {} }
         // 過去メッセージの参照を壊さないため、プロフィールは匿名の跡だけ残して席を空ける
         Object.assign(data.people[target], {
           deleted: true, name: "（削除済み）", nick: "", note: "", contacts: {},
@@ -579,6 +719,7 @@ export class Office {
       }
       if (op === "profile") {
         const z = b.value;
+        const previousSpot=x.spot;
         check([-1, 0, 1, 2, 3, 4, 5, 6, 7].includes(z.mode) && Array.isArray(z.fav) && z.fav.every((i) => data.people[i]));
         const until = Number(z.until || 0);
         check(!until || (until > now && until <= now + 365 * 86400000));
@@ -590,6 +731,7 @@ export class Office {
           mode: z.mode, day: day(), note: str(z.note, 60), until, fav: [...new Set(z.fav)],
           spot: /^((g[0-9]+:)?(m[0-9]|r[0-3])|s:(cafeteria|rooftop|server))$/.test(z.spot || "") ? z.spot : "",
         });
+        if(previousSpot!==x.spot)this.clearSpace(uid);
         this.persist();
       }
       if (op === "manage") {
