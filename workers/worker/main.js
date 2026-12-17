@@ -384,7 +384,37 @@ export class Office {
     }
     return {users,sockets,routes,now};
   }
+  officeLocation(p,today) {
+    if(!p||p.deleted||p.suspended||p.spot?.startsWith("s:"))return null;
+    const mode=p.day===today && p.mode>=0?p.mode:(this.sources.get(p.id)?.auto??0);
+    if([4,7,8,9].includes(mode))return null;
+    const spot=p.spot||(mode===2?"m0":mode===3?"r0":"desk");
+    return spot.startsWith("g")?spot:"g"+p.g+":"+spot;
+  }
+  officeSpeech(att,b) {
+    const id=att.uid, user=this.data.people[id],today=day();
+    const room=this.officeLocation(user,today);
+    if(!room||room!==b.room)return;
+    this.throttle("say"+id,12,10000);
+    const text=str(b.text,100);
+    if(!text)return;
+    const near=!!b.near && room.endsWith(":desk");
+    const large=this.capacity(user.g)===40;
+    const [x,y]=deskPoint(user.seat,large);
+    const now=Date.now(),packet=JSON.stringify({type:"say",id,room,text,near,now});
+    for(const ws of this.ctx.getWebSockets()){
+      const other=ws.deserializeAttachment(),peer=this.data.people[other?.uid];
+      if(!other||other.exp<=now||ws.readyState>1||this.officeLocation(peer,today)!==room)continue;
+      if(near){
+        const [u,v]=deskPoint(peer.seat,large);
+        if(Math.hypot(x-u,(y-v)*(large ? 0.5 : 0.75))>(large?8:18))continue;
+      }
+      try{ws.send(packet)}catch{}
+    }
+  }
+
   spaceEvent(ws,att,b) {
+    if(b.type==="say" && typeof b.room==="string" && b.room.startsWith("g"))return this.officeSpeech(att,b);
     const id=att.uid, user=this.data.people[id], room=b.room;
     if (!Object.hasOwn(spaces,room) || !user || user.deleted || user.suspended ||
         user.spot!=="s:"+room || att.exp<=Date.now()) return;
@@ -923,7 +953,8 @@ export default {
       });
     if (path === "/0.png" || path === "/1.png" || path === "/2.png" ||
         /^\/shared-(cafeteria|rooftop|server)\.png$/.test(path)) {
-      const img = await env.IMAGES.get("virtualoffice-" + path.slice(1), "arrayBuffer");
+      const prefix = path.startsWith("/shared-") ? "virtualoffice-front1-" : "virtualoffice-";
+      const img = await env.IMAGES.get(prefix + path.slice(1), "arrayBuffer");
       if (!img) return new Response("not found", { status: 404, headers: base });
       return new Response(img, {
         headers: { ...base, "Content-Type": "image/png", "Cache-Control": "private, max-age=86400" },

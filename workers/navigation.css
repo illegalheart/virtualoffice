@@ -12,3 +12,13 @@
 #stage.large .edgeRight .bubble{left:auto;right:-1cqw;transform:none;max-width:48cqw;white-space:normal}
 #stage.large .edgeRight .bubble:after{left:auto;right:2.3cqw}
 #stage.large .bubble b{overflow-wrap:anywhere}
+
+/* Let the label layer above avatars without moving the area's click target over them. */
+#stage>button:has(>.zoneLabel){z-index:auto!important}
+#stage .zoneLabel{top:auto!important;bottom:3px;left:4px!important;z-index:900;pointer-events:auto;background:white!important;max-width:calc(100% - 8px)}
+#stage.large .zoneLabel{bottom:2px;gap:2px!important}
+@media(max-width:600px){
+ #stage.large .zoneLabel{font-size:clamp(5px,1.3cqw,9px)!important;padding:1px 2px!important}
+ #stage.large .zoneLabel>span:first-child{display:none}
+ #stage.large .zoneLabel>span:last-child{padding:0 2px!important}
+}

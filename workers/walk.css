@@ -13,8 +13,6 @@
 #stage.playSpace .sitting canvas{clip-path:inset(0 0 18%);translate:0 15%;animation:none}
 @keyframes stride{0%,100%{transform:rotate(4deg)}50%{transform:translateY(-7%) rotate(-4deg)}}
 .playSpace .bubble{margin-left:var(--shift);pointer-events:none}
-.playSpace .speech{position:absolute;bottom:105%;left:50%;transform:translateX(-50%);margin-left:var(--shift);width:max-content;max-width:30cqw;padding:.6em 1em;background:white;color:#182953;font-size:clamp(11px,1.6cqw,18px);line-height:1.45;border:2px solid #17695e;border-radius:14px;box-shadow:0 3px 7px #0f273c40;overflow-wrap:anywhere;pointer-events:none}
-.playSpace .talking .bubble{display:none}
 .playSpace .chair{position:absolute;z-index:1;transform:translate(-50%,-50%);background:#ffffffde;border:2px solid #11796c;box-shadow:0 1px 4px #142a535c;border-radius:100%;width:clamp(12px,1.7cqw,24px);height:auto;aspect-ratio:1;padding:0}
 .playSpace .chair:hover{background:#26e2be}
 .talkBar{padding:8px 14px 12px;background:white}
@@ -31,13 +29,29 @@
 .accessForm [role=alert]{color:#a32f26}
 @media(prefers-reduced-motion:reduce){#stage.playSpace .walking canvas{animation:none}}
 
-.playSpace .lowSpeech .speech{bottom:auto;top:95%}
 #room .quick button{flex:0 0 auto}
 #room .talkBar form button{flex:0 0 auto}
 @media(max-width:600px){
  .talkBar{padding:6px}
  #room .quick button{padding:5px;width:calc(12.5% - 5px)}
- .playSpace .speech{font-size:11px;padding:4px;max-width:38cqw}
  #stage.playSpace .bubble,#stage.playSpace .bubble b{font-size:8px}
  #stage.playSpace .bubble small{display:none}
+}
+#room:has(.talkBar){grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;align-content:center;background:#f1f6fc}
+#room:has(.talkBar)>.row{padding:3px 10px}
+#room:has(.talkBar)>.floorScroll{max-height:65vh!important}
+#room .talkBar{border-top:1px solid #e3e9f4}
+#room .talkBar small{display:block;font-size:12px;line-height:1.5}
+#room .quick button{border-radius:10px}
+#stage .person.talking{z-index:610!important}
+#stage .person.talking:hover{z-index:620!important}
+#stage .talking .bubble{display:block;pointer-events:none;background:#fff;border:2px solid #17776c;border-radius:10px;box-shadow:0 3px 8px #13294833;color:#152e50;padding:4px 7px;line-height:1.35;font-size:clamp(10px,1.2cqw,14px)}
+#stage .talking .bubble b{font-size:inherit}
+#stage .talking .bubble small{display:none}
+#stage .talking .bubble .speech{display:block;margin-top:4px;padding-top:4px;border-top:1px solid #bee2db;color:#0e6055;font-size:clamp(12px,1.45cqw,16px);width:max-content;min-width:100%;max-width:clamp(104px,12cqw,180px);white-space:normal;overflow-wrap:anywhere}
+#stage.playSpace .lowSpeech.talking .bubble{bottom:auto;top:102%}
+#stage.playSpace .lowSpeech.talking .bubble:after{bottom:auto;top:-.57cqw;transform:rotate(225deg)}
+@media(max-width:600px){
+ #stage .talking .bubble{font-size:10px;padding:3px}
+ #stage .talking .bubble .speech{font-size:11px}
 }

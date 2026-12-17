@@ -9,7 +9,7 @@ function unmountSpace(){
  f.near=$('nearby')?.checked
  f.active=false
  held.clear()
- if(g<100 || SHARED[g-100]?.id!==f.room)floorLive=null
+ if(f.office?g<0||!f.room.startsWith('g'+g+':'):SHARED[g-100]?.id!==f.room)floorLive=null
 }
 function sendSpace(type,fields={}){
  if(!floorLive?.joined||!floorLive.active)return false
@@ -18,7 +18,7 @@ function sendSpace(type,fields={}){
  return true
 }
 function syncSpace(){
- if(floorLive?.joined&&liveSocket?.readyState===1)sendSpace('arrive',{probe:performance.now()})
+ if(!floorLive?.office&&floorLive?.joined&&liveSocket?.readyState===1)sendSpace('arrive',{probe:performance.now()})
 }
 // Estimate server time using a round trip; local wall clocks may differ.
 function spaceTime(f){return performance.now()+f.offset}
@@ -39,7 +39,7 @@ function spacePacket(m){
  if(m.type==='slow')return toast('少し待ってからお試しください')
  if(m.room!==f.room)return
  if(m.type==='busy')return toast('この席は使用中です')
- if(Number.isFinite(m.now)){
+ if(!f.office&&Number.isFinite(m.now)){
   const t=performance.now()
   if(Number.isFinite(m.probe)){
    const rtt=t-m.probe
@@ -57,8 +57,107 @@ function spacePacket(m){
  if(m.type==='walk')setJourney(f.avatars.get(m.id),m.pos,m.route)
  if(m.type==='say'){
   const a=f.avatars.get(m.id)
-  if(a){a.words=(m.near?'近く · ':'')+m.text;a.until=(m.now??spaceTime(f))+10000}
+  const text=(m.near?'近く · ':'')+m.text
+  if(a)showWords(a,{text,until:performance.now()+10000})
+  else if(person(m.id)){
+   const bar=room.querySelector('.talkBar')
+   const line=document.createElement('div')
+   line.textContent=display(person(m.id))+'　'+text
+   bar?.prepend(line)
+   setTimeout(()=>line.remove(),10000)
+  }
  }
+}
+// Ephemeral speech is never included in profile, chat state or browser storage.
+// Keep the label and message together, including during avatar movement.
+let bubbleFrame
+function arrangeWords(){
+ if(bubbleFrame)return
+ bubbleFrame=requestAnimationFrame(()=>{
+  bubbleFrame=0
+  const stage=$('stage')
+  if(!stage)return
+  const rect=stage.getBoundingClientRect(),taken=[]
+  const labels=[...stage.querySelectorAll('.talking .bubble')]
+  const boxes=labels.map(el=>{
+   const b=el.getBoundingClientRect()
+   return {el,x:b.left-(el._x||0),y:b.top-(el._y||0),w:b.width,h:b.height}
+  })
+  for(const {el,x,y,w,h} of boxes.sort((a,b)=>a.x-b.x)){
+   const left=Math.max(rect.left+3,Math.min(x,rect.right-w-3))
+   let top=Math.max(rect.top+3,Math.min(y,rect.bottom-h-3))
+   for(const other of taken){
+    if(left<other.right+4&&left+w>other.left-4&&top+h>other.top-4&&top<other.bottom+4){
+     top=other.top-h-5>=rect.top?other.top-h-5:Math.min(rect.bottom-h-3,other.bottom+5)
+    }
+   }
+   taken.push({left,top,right:left+w,bottom:top+h})
+   el._x=left-x;el._y=top-y
+   el.style.translate=el._x+'px '+el._y+'px'
+  }
+ })
+}
+window.addEventListener('resize',arrangeWords)
+
+function clearWords(a){
+ const bubble=a.el.querySelector('.bubble')
+ if(bubble){bubble.style.translate='';bubble._x=bubble._y=0}
+ arrangeWords()
+ clearTimeout(a.expire)
+ a.el.classList.remove('talking')
+ a.el.querySelector('.speech')?.remove()
+ delete a.message
+}
+function showWords(a,message){
+ clearWords(a)
+ const left=message.until-performance.now()
+ if(left<=0)return
+ const line=document.createElement('span')
+ line.className='speech'
+ line.textContent=message.text
+ a.el.querySelector('.bubble').append(line)
+ a.el.classList.add('talking')
+ a.message=message
+ a.expire=setTimeout(()=>clearWords(a),left)
+}
+function officeChat(large){
+ const stage=$('stage'),key=spotKey(me())||'g'+me().g+':desk'
+ if(!visible(me())||!key.startsWith('g'+g+':'))return
+ const last=floorLive?.room===key?floorLive:null
+ const f=floorLive={room:key,office:true,joined:true,active:true,avatars:new Map(),stage}
+ for(const el of stage.querySelectorAll('.person')){
+  const id=Number(el.id.slice(1)),a={el}
+  f.avatars.set(id,a)
+  const msg=last?.avatars.get(id)?.message
+  if(msg)showWords(a,msg)
+ }
+ const spot=key.split(':')[1]
+ const label=spot==='desk'?'同じフロアの席':spotLabel(spot)
+ mountTalk(large?stage.parentElement:stage,last,label,spot==='desk')
+}
+
+function mountTalk(anchor,last,hint,allowNear){
+  const bar=document.createElement('div')
+  bar.className='talkBar'
+  bar.innerHTML='<div class="row quick">'+['👍','👏','😂','❤️','🙋','☕','👋','💡'].map(e=>'<button type=button>'+e+'</button>').join('')+'<label><input type=checkbox id=nearby>近くの人だけ</label></div><form class=row><input id=speech autocomplete=off maxlength=100 aria-label="その場で発言" placeholder="簡易チャットを入力"><button class=primary>送信</button></form><small></small>'
+  anchor.after(bar)
+  if(!allowNear)bar.querySelector('label').remove()
+  bar.querySelector('small').textContent=hint+'　・　10秒間表示、履歴に残りません'
+  bar.querySelector('form').setAttribute('aria-label','簡易チャット')
+  const input=$('speech')
+  input.value=last?.text||''
+  if(allowNear)$('nearby').checked=!!last?.near
+  if(last?.focus)input.focus({preventScroll:true})
+  const say=text=>text&&sendSpace('say',{text,near:!!$('nearby')?.checked})
+  bar.querySelectorAll('.quick button').forEach(btn=>btn.onclick=()=>say(btn.textContent))
+  let composing=false
+  input.oncompositionstart=()=>{composing=true}
+  input.oncompositionend=()=>{composing=false}
+  input.onkeydown=e=>{if(e.key==='Escape')input.blur()}
+  bar.querySelector('form').onsubmit=e=>{
+   e.preventDefault()
+   if(!composing&&say(input.value.trim())){input.value='';input.blur()}
+  }
 }
 function mountSpace(sh,joined,occ){
  const stage=$('stage'),s=spaces[sh.id]
@@ -74,29 +173,10 @@ function mountSpace(sh,joined,occ){
   const a={...spawnPoint(s,id),dest:spawnPoint(s,id),...last?.avatars.get(id),el,key:null}
   f.avatars.set(id,a)
   el.classList.toggle('mine',id===uid)
-  const speech=document.createElement('span')
-  speech.className='speech';speech.hidden=true;el.append(speech)
-  a.speech=speech
+  if(a.message)showWords(a,a.message)
  })
  if(joined){
-  const bar=document.createElement('div')
-  bar.className='talkBar'
-  bar.innerHTML='<div class="row quick">'+['👍','👏','😂','❤️','🙋','☕','👋','💡'].map(e=>'<button type=button>'+e+'</button>').join('')+'<label><input type=checkbox id=nearby>近くの人だけ</label></div><form class=row><input id=speech autocomplete=off maxlength=100 aria-label="その場で発言" placeholder="Enter で発言・10秒間表示"><button class=primary>送信</button></form><small>床をタップ・矢印キー・WASDで移動　Shiftで早歩き　'+(s.chairs.length?'丸印で着席':'')+'</small>'
-  stage.after(bar)
-  const input=$('speech')
-  input.value=last?.text||''
-  $('nearby').checked=!!last?.near
-  if(last?.focus)input.focus({preventScroll:true})
-  const say=text=>text&&sendSpace('say',{text,near:$('nearby').checked})
-  bar.querySelectorAll('.quick button').forEach(btn=>btn.onclick=()=>say(btn.textContent))
-  let composing=false
-  input.oncompositionstart=()=>{composing=true}
-  input.oncompositionend=()=>{composing=false}
-  input.onkeydown=e=>{if(e.key==='Escape')input.blur()}
-  bar.querySelector('form').onsubmit=e=>{
-   e.preventDefault()
-   if(!composing&&say(input.value.trim())){input.value='';input.blur()}
-  }
+  mountTalk(stage,last,'行き先をタップ・矢印キー・WASDで移動　Shiftで早歩き　'+(s.chairs.length?'丸印で着席':''),true)
   const walk=(x,y,seat,fast)=>{
    const self=f.avatars.get(uid)
    if(!self)return
@@ -127,8 +207,7 @@ function mountSpace(sh,joined,occ){
    if(e.target!==stage)return
    const rect=stage.getBoundingClientRect()
    const x=Math.round((e.clientX-rect.left)*100/rect.width),y=Math.round((e.clientY-rect.top)*50/rect.height)
-   if(!canStand(s,x,y))return toast('家具のない通路を選んでください')
-   walk(x,y,undefined,e.shiftKey)
+   walk(Math.min(97,Math.max(3,x)),Math.min(49,Math.max(7,y)),undefined,e.shiftKey)
   }
   syncSpace()
  }
@@ -139,6 +218,7 @@ document.addEventListener('keydown',e=>{
  if(!floorLive?.active||!floorLive.joined||box.open||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.target.closest('input,textarea,select,[contenteditable]'))return
  const k=e.key.toLowerCase()
  if(k==='enter'&&!e.repeat){e.preventDefault();$('speech').focus();return}
+ if(floorLive.office)return
  if(Object.hasOwn(walkingKeys,k)||k==='shift'){
   e.preventDefault();held.add(k)
   if(!e.repeat)stepSpace(floorLive,performance.now())
@@ -164,21 +244,19 @@ function drawSpace(t){
  if(held.size)stepSpace(f,t)
  for(const a of f.avatars.values()){
   const p=routePoint(a.dest,a.route,now)
+  if(a.message)arrangeWords()
   if(p.dx)a.el.classList.toggle('leftward',p.dx<0)
   a.x=p.x;a.y=p.y
   const walking=!!p.walking
-  const talk=a.until>now
-  const key=[a.x,a.y,walking,a.seat,talk?a.words:''].join('/')
+  const key=[a.x,a.y,walking,a.seat].join('/')
   if(key===a.key)continue
   a.key=key
   a.el.style.left=a.x+'%';a.el.style.top=a.y*2+'%'
-  a.el.style.zIndex=talk?500:Math.round(a.y*2)
+  a.el.style.zIndex=Math.round(a.y*2)
   a.el.classList.toggle('walking',walking)
   a.el.classList.toggle('sitting',!walking&&a.seat!==undefined)
-  a.el.classList.toggle('talking',talk)
   a.el.style.setProperty('--shift',Math.max(0,15-a.x)+Math.min(0,85-a.x)+'cqw')
-  a.el.classList.toggle('lowSpeech',a.y<22);a.speech.hidden=!talk
-  if(talk)a.speech.textContent=a.words
+  a.el.classList.toggle('lowSpeech',a.y<22)
  }
  f.frame=requestAnimationFrame(drawSpace)
 }

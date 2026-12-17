@@ -198,6 +198,30 @@ eq("login ok", r.body.ok, true);
 r = await api("init");
 eq("login uid 0", r.body.uid, 0);
 
+{
+  const {office:demo,sockets:peers}=makeOffice();
+  demo.data.people=[0,1,2,3,4].map(id=>({id,g:id===3?1:0,seat:id,spot:id===4?"s:rooftop":""}));
+  for(const p of demo.data.people){
+    const ws=new FakeWS();
+    ws.serializeAttachment({uid:p.id,exp:Date.now()+60000});
+    peers.push(ws);
+  }
+  const speak=(room,near=false)=>demo.webSocketMessage(peers[0],JSON.stringify({type:"say",room,near,text:"hello"}));
+  const counts=()=>peers.map(w=>w.sent.length);
+  speak("g0:desk",true);
+  eq("adjacent seats only",counts(),[1,1,0,0,0]);
+  speak("g0:desk");
+  eq("desk chat stays on floor",counts(),[2,2,1,0,0]);
+  speak("g1:desk");
+  eq("cannot spoof floor",counts(),[2,2,1,0,0]);
+  demo.data.people[0].spot="m0";
+  demo.data.people[3].spot="g0:m0";
+  speak("g0:m0");
+  eq("meeting chat includes visitor only",counts(),[3,2,1,1,0]);
+  eq("quick messages not stored in chat",demo.one("SELECT count(*) AS n FROM messages").n+demo.one("SELECT count(*) AS n FROM group_chat").n,0);
+  eq("no speech in persisted state",JSON.stringify(demo.data).includes("hello"),false);
+}
+
 // WebSocket接続とプッシュ
 async function connectWS(cookieValue) {
   const before = sockets.length;
@@ -345,21 +369,25 @@ eq("shared spot accepted", r.body.people[0].spot, "s:cafeteria");
   post(owner,"walk",{x:62,y:47});
   eq("peer sees walk",last(peer).pos,{x:62,y:47});
   post(owner,"walk",{x:52,y:18});
-  eq("cannot stand on table",owner.att.pos,{x:62,y:47});
+  eq("can stand on table",owner.att.pos,{x:52,y:18});
+  post(owner,"walk",{x:-1,y:5});
+  eq("outside screen rejected",owner.att.pos,{x:52,y:18});
+  post(owner,"walk",{x:62,y:47});
   post(peer,"walk",{x:10,y:46});
   eq("same authoritative route",last(owner).route,last(peer).route);
-  eq("route ends on target",last(peer).route.cells.at(-1),4610);
+  eq("route ends on target",last(peer).pos,{x:10,y:46});
   post(owner,"arrive",{probe:123});
   eq("mid-walk snapshot retains route",last(owner).routes[1],peer.att.route);
   eq("round trip probe echoed",last(owner).probe,123);
   post(owner,"say",{text:"still walking",near:true});
   eq("nearby uses current feet, not destination",last(peer).text,"still walking");
   peer.att.route.at-=10000;
+  owner.att.route.at-=10000;
   const deliveries=peer.sent.length;
   post(owner,"say",{text:"quiet",near:true});
   eq("far peer excluded",peer.sent.length,deliveries);
   post(peer,"walk",{x:61,y:47});
-  eq("new path starts from actual feet",peer.att.route.cells[0],4610);
+  eq("new path starts from actual feet",[peer.att.route.x,peer.att.route.y],[10,46]);
   peer.att.route.at-=10000;
   post(owner,"say",{text:"quiet",near:true});
   eq("near peer hears speech",last(peer).text,"quiet");
