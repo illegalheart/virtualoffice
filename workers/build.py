@@ -239,6 +239,9 @@ def build_assets():
         ("""class="wide mail" onclick="chat('+m.src+')" """.strip(),"""class="wide mail" onclick="openDirect('+m.src+','+m.id+')" """.strip()),
         ("""<div class="quote '+(m.src===uid?""","""<div data-post="'+m.id+'" class="quote '+(m.src===uid?"""),
         ("$('inbox').textContent='受信箱'+(lastId>Number(localStorage.getItem('dotRead'+uid)||0)?' ●':'')","refreshUnread()"),
+        ("$('roomChat').title=groups[group]", "$('roomChat').title=groups[group];refreshUnread()"),
+        ("localStorage.setItem('dotRead'+uid,lastId);$('inbox').textContent='受信箱';", ""),
+        ("if(feed.scrollHeight-feed.scrollTop-feed.clientHeight<55)", "if(!document.hidden&&feed.scrollHeight-feed.scrollTop-feed.clientHeight<55)"),
         ("function historyView(){let t=", "function historyView(){markConversation(chatId);let t="),
         ("少しお話できますか？<div class=row>","""少しお話できますか？<button class=wide onclick="openDirect('+m.src+','+m.id+')">会話を開く</button><div class=row>"""),
     ]:
