@@ -10,7 +10,9 @@
 .playSpace .localAvatar canvas{filter:drop-shadow(0 0 .5cqw #23ffd6)}
 #stage.playSpace .walking canvas{animation:stride .32s steps(2) infinite}
 #stage.playSpace .leftward canvas{scale:-1 1}
-#stage.playSpace .sitting canvas{clip-path:inset(0 0 18%);translate:0 15%;animation:none}
+#stage.playSpace .sitting canvas{animation:none}
+#stage.playSpace[data-space=cafeteria] .sitting canvas{clip-path:inset(0 0 18%);translate:0 15%}
+#stage.playSpace[data-space=rooftop] .sitting canvas{clip-path:none;translate:0 8%}
 @keyframes stride{0%,100%{transform:rotate(4deg)}50%{transform:translateY(-7%) rotate(-4deg)}}
 .playSpace .bubble{margin-left:var(--shift);pointer-events:none}
 .playSpace .chair{position:absolute;z-index:1;transform:translate(-50%,-50%);background:#ffffffde;border:2px solid #11796c;box-shadow:0 1px 4px #142a535c;border-radius:100%;width:clamp(12px,1.7cqw,24px);height:auto;aspect-ratio:1;padding:0}
@@ -48,10 +50,24 @@
 #stage .talking .bubble{display:block;pointer-events:none;background:#fff;border:2px solid #17776c;border-radius:10px;box-shadow:0 3px 8px #13294833;color:#152e50;padding:4px 7px;line-height:1.35;font-size:clamp(10px,1.2cqw,14px)}
 #stage .talking .bubble b{font-size:inherit}
 #stage .talking .bubble small{display:none}
-#stage .talking .bubble .speech{display:block;margin-top:4px;padding-top:4px;border-top:1px solid #bee2db;color:#0e6055;font-size:clamp(12px,1.45cqw,16px);width:max-content;min-width:100%;max-width:clamp(104px,12cqw,180px);white-space:normal;overflow-wrap:anywhere}
+#stage .talking .bubble .speech{display:block;margin-top:4px;padding-top:4px;border-top:1px solid #bee2db;color:#0e6055;font-size:clamp(12px,1.45cqw,16px);width:auto;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #stage.playSpace .lowSpeech.talking .bubble{bottom:auto;top:102%}
 #stage.playSpace .lowSpeech.talking .bubble:after{bottom:auto;top:-.57cqw;transform:rotate(225deg)}
 @media(max-width:600px){
  #stage .talking .bubble{font-size:10px;padding:3px}
  #stage .talking .bubble .speech{font-size:11px}
 }
+
+/* Let the frame size the text, including on zoomed floors and near edges. */
+#stage .person.talking .bubble{
+ box-sizing:border-box;width:max-content;min-width:0;
+ max-width:min(94cqw,clamp(136px,19cqw,220px),92vw);
+ white-space:normal;overflow-wrap:anywhere;text-align:center
+}
+#stage .person.talking .bubble b{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#areaFeed{height:155px;overflow:auto;margin:12px 0;background:#ecf6ff;border-radius:12px;padding:8px}
+#areaFeed:empty:after{content:'今の発言はありません';color:#52698a}
+#areaFeed div,#areaLink{padding:6px;overflow-wrap:anywhere}
+.areaInput input{min-width:0;flex:1}
+#areaLink a{display:block;font-weight:bold;margin:6px 0}
+.talkBar .areaButton{background:#e1f8ef;color:#096053;border-color:#57bca6;font-size:13px}

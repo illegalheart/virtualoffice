@@ -188,7 +188,7 @@ if(op==='stop')sources.delete(uid)
  let z=b.value
  check([-1,0,1,2,3,4,5,6,7].includes(z.mode)&&Array.isArray(z.fav)&&z.fav.every(i=>data.people[i]))
  let until=Number(z.until||0);check(!until||(until>now&&until<=now+365*86400000))
- Object.assign(x,{allowWatch:z.allowWatch===true,hair:num(z.hair,24),tint:num(z.tint,26),shirt:num(z.shirt,26),glasses:num(+z.glasses,23),beard:num(z.beard??0,22),head:num(z.head??0,22),face:num(z.face??0,22),skin:num(z.skin??0,21),nick:str(z.nick??"",32),place:str(z.place,15),pref:str(z.pref,12),mode:z.mode,day:day(),note:str(z.note,60),until,fav:[...new Set(z.fav)]});persist()
+ Object.assign(x,{allowWatch:z.allowWatch===true,hair:num(z.hair,24),tint:num(z.tint,26),shirt:num(z.shirt,26),glasses:num(+z.glasses,23),beard:num(z.beard??0,22),head:num(z.head??0,46),hand:num(z.hand??0,25),neck:num(z.neck??0,25),shoes:num(z.shoes??0,25),face:num(z.face??0,22),skin:num(z.skin??0,21),nick:str(z.nick??"",32),place:str(z.place,15),pref:str(z.pref,12),mode:z.mode,day:day(),note:str(z.note,60),until,fav:[...new Set(z.fav)]});persist()
  }
  if(op==='manage'){
  check(manager,'管理者のみ操作できます')

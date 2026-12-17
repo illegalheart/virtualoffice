@@ -198,6 +198,13 @@ eq("dm sent, in own messages", r.body.messages.map((m) => m.body), ["個別で�
 r = await api("profile", { value: { mode: 1, fav: [0], hair: 1, tint: 2, shirt: 3, glasses: 0, place: "自宅", pref: "通常", note: "集中してます" } });
 eq("profile note", r.body.people[1].note, "集中してます");
 eq("profile mode", r.body.people[1].mode, 1);
+{
+  const value={...r.body.people[1],head:45,hand:24,neck:24,shoes:24};
+  const updated=await api("profile",{value});
+  const {head,hand,neck,shoes}=updated.body.people[1];
+  eq("avatar inventory persisted",[head,hand,neck,shoes],[45,24,24,24]);
+  eq("reject invalid accessory",(await api("profile",{value:{...value,hand:25}})).status,400);
+}
 
 // 一般社員は管理操作・招待不可
 r = await api("invite", { g: 0 });
@@ -271,6 +278,22 @@ eq("login uid 0", r.body.uid, 0);
   speak("g0:m0");
   eq("meeting chat includes visitor only",counts(),[3,2,1,1,0]);
   eq("quick messages not stored in chat",demo.one("SELECT count(*) AS n FROM messages").n+demo.one("SELECT count(*) AS n FROM group_chat").n,0);
+  const meet=(room,text)=>demo.webSocketMessage(peers[0],JSON.stringify({type:"meeting",room,text}));
+  meet("g0:r0","https://meet.google.com/test");
+  meet("g0:m0","javascript:alert(1)");
+  eq("reject forged or unsafe link",demo.meetings.size,0);
+  meet("g0:m0","https://meet.google.com/test");
+  eq("meeting link only goes to participants",counts(),[4,2,1,2,0]);
+  demo.clearSpace(0);
+  eq("link removed on exit",demo.meetings.size,0);
+  const now=Date.now();
+  demo.activity.set(0,now-43200000);
+  demo.activity.set(1,now-43199999);
+  demo.webSocketMessage(peers[0],"ping");
+  demo.expireIdle(now);
+  eq("12h idle, ping ignored",demo.data.people[0].mode,4);
+  eq("idle clears room",demo.data.people[0].spot,"");
+  eq("before 12h still active",!!demo.data.people[1].idleOut,false);
   eq("no speech in persisted state",JSON.stringify(demo.data).includes("hello"),false);
 }
 

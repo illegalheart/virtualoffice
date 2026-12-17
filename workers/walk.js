@@ -44,6 +44,7 @@ function spacePacket(m){
  if(!f?.active||!f.joined)return
  if(m.type==='slow')return toast('少し待ってからお試しください')
  if(m.room!==f.room)return
+ if(m.type==='meeting')return showMeeting(m)
  if(m.type==='busy')return toast('この席は使用中です')
  if(!f.office&&Number.isFinite(m.now)){
   const t=performance.now()
@@ -64,6 +65,7 @@ function spacePacket(m){
  if(m.type==='say'){
   const a=f.avatars.get(m.id)
   const text=(m.near?'近く · ':'')+m.text
+  if(f.office)areaLine(m.id,text,10000)
   if(a)showWords(a,{text,until:performance.now()+10000})
   else if(person(m.id)){
    const bar=room.querySelector('.talkBar')
@@ -156,6 +158,13 @@ function mountTalk(anchor,last,hint,allowNear){
   if(last?.focus)input.focus({preventScroll:true})
   const say=text=>text&&sendSpace('say',{text,near:!!$('nearby')?.checked})
   bar.querySelectorAll('.quick button').forEach(btn=>btn.onclick=()=>say(btn.textContent))
+  if(!allowNear&&areaKey()){
+   const btn=document.createElement('button')
+   btn.className='areaButton';btn.type='button'
+   btn.textContent=hint+' の会話'+(areaKey().includes(':m')?'・会議リンク':'')
+   btn.onclick=openArea
+   bar.querySelector('.quick').prepend(btn)
+  }
   let composing=false
   input.oncompositionstart=()=>{composing=true}
   input.oncompositionend=()=>{composing=false}
@@ -170,6 +179,7 @@ function mountSpace(sh,joined,occ){
  const last=floorLive?.room===sh.id&&floorLive.joined===joined?floorLive:null
  const f=floorLive={room:sh.id,active:true,s,joined,avatars:new Map(),stage,offset:last?.offset??0,best:last?.best??Infinity,sample:last?.sample??0}
  stage.classList.add('playSpace')
+ stage.dataset.space=sh.id
  if(sh.id==='rooftop'){
   const h=Number(new Intl.DateTimeFormat('en-US',{hour:'numeric',hourCycle:'h23',timeZone:'Asia/Tokyo'}).format(new Date()))
   stage.dataset.light=h>=19||h<5?'night':h>=16||h<7?'sunset':'day'
@@ -250,6 +260,7 @@ function drawSpace(t){
  if(!f?.active)return
  const now=spaceTime(f)
  if(held.size)stepSpace(f,t)
+ let seatsChanged=false
  for(const a of f.avatars.values()){
   const p=routePoint(a.dest,a.route,now)
   if(a.message)arrangeWords()
@@ -258,13 +269,91 @@ function drawSpace(t){
   const walking=!!p.walking
   const key=[a.x,a.y,walking,a.seat].join('/')
   if(key===a.key)continue
+  const first=a.key===null
   a.key=key
   a.el.style.left=a.x+'%';a.el.style.top=a.y*2+'%'
   a.el.style.zIndex=Math.round(a.y*2)
   a.el.classList.toggle('walking',walking)
-  a.el.classList.toggle('sitting',!walking&&a.seat!==undefined)
+  const seat=walking?undefined:a.seat
+  if(seat!==a.drawnSeat||first){
+   seatsChanged=true
+   a.drawnSeat=seat
+  }
+  a.el.classList.toggle('sitting',seat!==undefined)
   a.el.style.setProperty('--shift',Math.max(0,15-a.x)+Math.min(0,85-a.x)+'cqw')
   a.el.classList.toggle('lowSpeech',a.y<22)
  }
+ if(seatsChanged&&f.room==='rooftop'&&f.joined){
+  const occupied=new Set([...f.avatars.values()].map(a=>a.drawnSeat))
+  f.stage.querySelectorAll('.chair').forEach((button,i)=>{button.hidden=occupied.has(i)})
+ }
  f.frame=requestAnimationFrame(drawSpace)
 }
+function areaKey(){
+ const k=spotKey(me())
+ return /^g\d+:[mr]\d$/.test(k)&&k===floorLive?.room&&visible(me())?k:''
+}
+function openArea(){
+ const key=areaKey()
+ if(!key)return
+ const meeting=key.includes(':m')
+ modal(spotLabel(key.split(':')[1])+' の会話',`
+ <small>同じエリアの人だけに表示されます。発言は10秒で消えます。</small>
+ <div id="areaFeed" aria-live="polite"></div>
+ <form class="row areaInput" id="areaSend"><input autocomplete="off" required maxlength="100" placeholder="ひとこと入力"><button class="primary">送信</button></form>
+ ${meeting?'<hr><b>オンライン会議</b><div id="areaLink"></div><form class="row areaInput" id="shareMeet"><input type="url" autocomplete="off" maxlength="1500" required placeholder="Teams・Meet などの https://…"><button>共有</button></form><small>共有者が退出するとリンクは消えます。開く前に接続先をご確認ください。</small>':''}`)
+ $('areaFeed').dataset.key=key
+ const bind=(form,type)=>form.onsubmit=e=>{
+  e.preventDefault()
+  if(key!==areaKey()){box.close();return}
+  const field=form.elements[0],text=field.value.trim()
+  if(!text)return
+  if(type==='meeting'){
+   try{const u=new URL(text);if(u.protocol!=='https:'||u.username||u.password)throw Error()}catch{alert('HTTPSの会議URLを入力してください');return}
+  }
+  if(sendSpace(type,{text})){field.value='';field.focus()}
+ }
+ bind($('areaSend'),'say')
+ if(meeting){bind($('shareMeet'),'meeting');sendSpace('meeting')}
+ $('areaSend').elements[0].focus()
+ for(const [id,a] of floorLive.avatars)if(a.message)areaLine(id,a.message.text,a.message.until-performance.now())
+}
+function areaLine(id,text,ms){
+ const feed=$('areaFeed')
+ if(!box.open||!feed||feed.dataset.key!==areaKey()||ms<=0)return
+ const row=document.createElement('div')
+ row.textContent=display(person(id))+'　'+text
+ feed.append(row)
+ feed.scrollTop=feed.scrollHeight
+ setTimeout(()=>row.remove(),ms)
+}
+function showMeeting(m){
+ const out=$('areaLink')
+ if(!out||!box.open||m.room!==areaKey()||$('areaFeed').dataset.key!==m.room)return
+ out.replaceChildren()
+ if(!m.url)return
+ const u=new URL(m.url)
+ if(u.protocol!=='https:')return
+ const a=document.createElement('a')
+ a.href=u.href;a.target='_blank';a.rel='noopener noreferrer'
+ a.textContent=display(person(m.id))+' さんの会議を開く ↗ '+u.host
+ out.append(a)
+ if(m.id===uid){
+  const clear=document.createElement('button')
+  clear.textContent='共有解除';clear.onclick=()=>sendSpace('meeting',{text:''})
+  out.append(clear)
+ }
+}
+// Human input only; coalesce events and send the last interaction over the live socket.
+let lastInput=0,activityTimer
+function reportInput(){
+ if(!lastInput||typeof liveSocket==='undefined'||liveSocket?.readyState!==1)return
+ liveSocket.send(JSON.stringify({type:'activity',at:lastInput}))
+ lastInput=0
+}
+for(const ev of ['pointerdown','keydown','wheel','touchstart','pointermove'])window.addEventListener(ev,e=>{
+ if(!e.isTrusted||document.hidden||!document.querySelector('body:not(.locked)'))return
+ lastInput=Date.now()
+ if(!activityTimer)activityTimer=setTimeout(()=>{activityTimer=0;reportInput()},30000)
+},{passive:true})
+window.addEventListener('pagehide',reportInput)

@@ -74,6 +74,7 @@ function refreshUnread(){
  const {direct,group}=unreadMessages()
  const count=direct.length+group.length,bell=$('unreadBell')
  $('inbox').textContent='受信箱'+(direct.length?' ●':'')
+ if(box.open&&$('mailList'))renderMail()
  bell.hidden=!count
  bell.lastElementChild.textContent=count>99?'99+':count
  bell.title='未読メッセージ '+count+'件'
@@ -110,4 +111,59 @@ function showAvailable(ids){
  const people=ids.map(person).filter(p=>p&&!p.deleted)
  if(people.length===1)go(people[0].id)
  else modal('連絡できるメンバー',rows(people))
+}
+function inbox(kind='direct',query=''){
+ modal('受信箱',`<div class="mailTabs"><button id=directTab>個人</button><button id=groupTab>グループ</button></div>
+ <input class=wide id=mailQuery type=search aria-label="会話を検索" placeholder="名前・グループ名・本文で検索">
+ <div id=mailList></div><small>個人と所属グループの直近各100件を検索できます。</small>`)
+ $('mailQuery').value=query
+ $('mailQuery').oninput=()=>renderMail()
+ $('directTab').onclick=()=>renderMail('direct')
+ $('groupTab').onclick=()=>renderMail('group')
+ renderMail(kind)
+}
+function renderMail(kind=$('mailList')?.dataset.kind){
+ const list=$('mailList')
+ if(!list||!box.open)return
+ list.dataset.kind=kind
+ const query=$('mailQuery').value,q=norm(query)
+ const {direct,group}=unreadMessages()
+ const threads=new Map()
+ function collect(m,id,label,isGroup){
+  const sender=person(m.src)
+  if(q&&![label,sender?.name,sender?.nick,m.deleted?'':m.body].some(s=>norm(s).includes(q)))return
+  const key=(isGroup?'g':'d')+id
+  const item=threads.get(key)
+  if(item){item.matches++;return}
+  threads.set(key,{id,label,isGroup,m,matches:1,unread:isGroup?group.length:direct.filter(v=>v.src===id).length})
+ }
+ for(const m of [...data.messages].reverse()){
+  const id=m.src===uid?m.dst:m.src,p=person(id)
+  collect(m,id,p?.nick?p.nick+'（'+p.name+'）':p?.name||'削除済み',false)
+ }
+ for(const m of [...groupItems()].reverse())collect(m,me().g,groups[me().g],true)
+ const all=[...threads.values()]
+ for(const [type,name] of [['direct','個人'],['group','グループ']]){
+  const tab=$(type+'Tab')
+  tab.textContent=name+' ('+all.filter(t=>t.isGroup===(type==='group')).length+')'
+  tab.setAttribute('aria-pressed',kind===type)
+ }
+ list.replaceChildren()
+ for(const {id,label,m,isGroup,unread,matches} of all){
+  if(isGroup!==(kind==='group'))continue
+  const row=document.createElement('button')
+  row.className='wide mail conversation'
+  const author=m.src===uid?'自分：':isGroup?display(person(m.src))+'：':''
+  row.innerHTML='<strong>'+esc(label)+'</strong><small>'+new Date(m.t).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+'</small><span>'+esc(author+(m.deleted?'（削除済み）':m.body))+'</span><div>'+(q?matches+'件 ':'')+(unread?'<b>'+unread+' 未読</b>':'')+'</div>'
+  row.onclick=()=>{
+   if(isGroup)openGroupPost(id,m.id)
+   else openDirect(id,m.id)
+   const back=document.createElement('button')
+   back.textContent='‹ 受信箱'
+   back.onclick=()=>inbox(kind,query)
+   box.querySelector('.row').prepend(back)
+  }
+  list.append(row)
+ }
+ if(!list.childElementCount)list.textContent=q?'一致する会話がありません':'まだ会話がありません'
 }

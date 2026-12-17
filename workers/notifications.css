@@ -9,3 +9,14 @@
 #unreadBell:not([hidden]){display:inline-flex;align-items:center;justify-content:center;position:relative;width:38px;height:38px;padding:0 4px 0 0;color:#d12032;background:#fff1f2;border:1px solid #ffc4cd;border-radius:12px}
 #unreadBell:hover,#unreadBell:focus-visible{background:#ffe0e4;border-color:#d12032}
 #unreadBell span{position:absolute;right:-5px;top:-6px;min-width:18px;padding:0 4px;background:#c7162c;border-radius:12px;color:white;font:bold 11px/18px system-ui;box-shadow:0 0 0 2px white}
+
+.mailTabs{display:flex;gap:6px;margin-bottom:10px}
+.mailTabs button{flex:1}
+.mailTabs [aria-pressed=true]{background:#173665;color:white}
+#mailList{margin:12px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+#mailList .conversation{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 10px;margin:0;text-align:left;background:#f4f8ff;border:1px solid #dae6f7;padding:13px;color:#152d53}
+#mailList .conversation:hover,#mailList .conversation:focus-visible{background:#e0f6f2;border-color:#129b8a}
+.conversation strong,.conversation span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conversation span{font-weight:400;color:#455778}
+.conversation div{font-size:12px;text-align:right}
+.conversation b{background:#c7162c;border-radius:15px;padding:2px 7px;color:white}

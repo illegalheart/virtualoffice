@@ -149,11 +149,17 @@ export class Office {
         if (!cols.includes(col))
           this.run(`ALTER TABLE ${table} ADD COLUMN ${col} INTEGER DEFAULT 0`);
     }
+    this.meetings=new Map();
+    this.run("CREATE TABLE IF NOT EXISTS activity(uid INTEGER PRIMARY KEY, last INTEGER)");
+    this.activity=new Map(this.all("SELECT uid,last FROM activity").map(r=>[r.uid,r.last]));
+    this.savedActivity=new Map(this.activity);
     this.seedMaster();
     this.data = JSON.parse(this.one("SELECT body FROM state WHERE id=1")?.body || "null") ||
       { names: ["営業チーム", "開発チーム"], themes: [0, 1], sizes: [1, 1], posts: [], people: [] };
     if (!Array.isArray(this.data.sizes))
       this.data.sizes = this.data.names.map(() => 1);
+    for(const p of this.data.people)if(!this.activity.has(p.id))this.touch(p.id);
+    this.expireIdle(Date.now());
   }
   seedMaster() {
     this.run("INSERT OR IGNORE INTO office_roles(uid,role) SELECT id,'master' FROM auth WHERE id=0 AND NOT EXISTS(SELECT 1 FROM office_roles WHERE role='master')");
@@ -163,6 +169,7 @@ export class Office {
   capacity(g) { return this.data.sizes?.[g] === 4 ? 40 : 10; }
 
   revoke(id) {
+    this.dropMeeting(id);
     this.run("DELETE FROM sessions WHERE uid=?", id);
     this.run("DELETE FROM invites WHERE issuer=?", id);
     this.run("DELETE FROM recovery WHERE uid=? OR actor=?", id,id);
@@ -340,7 +347,7 @@ export class Office {
     const online = new Set(sockets.map(ws => ws.deserializeAttachment()?.uid));
     const today = day();
     return this.data.people.map(y => ({
-      id: y.id, mode: y.suspended ? 8 : y.day === today ? y.mode : -1,
+      id: y.id, mode: y.suspended ? 8 : y.idleOut ? 4 : y.day === today ? y.mode : -1,
       auto: online.has(y.id) || now - this.seen.get(y.id) < 15000 ? this.sources.get(y.id)?.auto ?? 0 : 8,
       until: y.until && y.until > now ? y.until : 0
     }));
@@ -397,8 +404,9 @@ export class Office {
 
   // 1分ごとの定期処理: 在席同期refresh・期限切れ掃除・時刻経過による表示変化の反映
   async alarm() {
+    const changed=this.expireIdle(Date.now());
     this.cleanup(Date.now());
-    this.broadcast(null, true);
+    this.broadcast(null, !changed);
     if (this.ctx.getWebSockets().length)
       await this.ctx.storage.setAlarm(Date.now() + 60000);
   }
@@ -422,8 +430,68 @@ export class Office {
     }
     return {users,sockets,routes,now};
   }
+  touch(uid, now=Date.now()) {
+    const p=this.data.people[uid];
+    if(!p||p.deleted||p.suspended)return;
+    this.activity.set(uid,now);
+    if(now-(this.savedActivity.get(uid)||0)>=60000){
+      this.run("INSERT OR REPLACE INTO activity VALUES(?,?)",uid,now);
+      this.savedActivity.set(uid,now);
+    }
+  }
+  expireIdle(now){
+    let changed=false;
+    for(const p of this.data.people){
+      if(p.deleted||p.suspended||p.idleOut||now-(this.activity.get(p.id)??now)<43200000)continue;
+      Object.assign(p,{idleOut:true,mode:4,day:day(),spot:"",until:0,focusEnd:0});
+      this.clearSpace(p.id);
+      this.sources.delete(p.id);
+      changed=true;
+    }
+    if(changed)this.persist();
+    return changed;
+  }
+  meeting(ws,att,b){
+    const today=day(),room=this.officeLocation(this.data.people[att.uid],today);
+    if(!room||room!==b.room||!/^g\d+:m\d$/.test(room))return;
+    this.throttle("meet"+att.uid,15,10000);
+    const link=this.meetings.get(room);
+    if(link && this.officeLocation(this.data.people[link.id],today)!==room)this.meetings.delete(room);
+    const current=this.meetings.get(room);
+    if(b.text===undefined){
+      ws.send(JSON.stringify({type:"meeting",room,...current}));
+      return;
+    }
+    const raw=str(b.text,1500);
+    if(raw){
+      let url;
+      try{url=new URL(raw)}catch{return}
+      if(url.protocol!=="https:"||url.username||url.password)return;
+      this.meetings.set(room,{id:att.uid,url:url.href});
+    }else{
+      if(current?.id!==att.uid)return;
+      this.meetings.delete(room);
+    }
+    this.pushMeeting(room);
+  }
+  pushMeeting(room){
+    const packet=JSON.stringify({type:"meeting",room,...this.meetings.get(room)});
+    for(const ws of this.ctx.getWebSockets()){
+      const a=ws.deserializeAttachment();
+      if(a?.exp>Date.now()&&this.officeLocation(this.data.people[a.uid],day())===room)
+        try{ws.send(packet)}catch{}
+    }
+  }
+  dropMeeting(id){
+    for(const [room,item] of this.meetings)if(item.id===id){
+      this.meetings.delete(room);
+      this.pushMeeting(room);
+    }
+  }
+
+
   officeLocation(p,today) {
-    if(!p||p.deleted||p.suspended||p.spot?.startsWith("s:"))return null;
+    if(!p||p.idleOut||p.deleted||p.suspended||p.spot?.startsWith("s:"))return null;
     const mode=p.day===today && p.mode>=0?p.mode:(this.sources.get(p.id)?.auto??0);
     if([4,7,8,9].includes(mode))return null;
     const spot=p.spot||(mode===2?"m0":mode===3?"r0":"desk");
@@ -452,6 +520,9 @@ export class Office {
   }
 
   spaceEvent(ws,att,b) {
+    if(["activity","walk","say","meeting"].includes(b.type))this.touch(att.uid);
+    if(b.type==="activity")return;
+    if(b.type==="meeting")return this.meeting(ws,att,b);
     if(b.type==="say" && typeof b.room==="string" && b.room.startsWith("g"))return this.officeSpeech(att,b);
     const id=att.uid, user=this.data.people[id], room=b.room;
     if (!Object.hasOwn(spaces,room) || !user || user.deleted || user.suspended ||
@@ -492,6 +563,7 @@ export class Office {
     }
   }
   clearSpace(id) {
+    this.dropMeeting(id);
     for (const ws of this.ctx.getWebSockets()){
       const a=ws.deserializeAttachment();
       if(a?.uid===id)ws.serializeAttachment({...a,room:null,pos:null,route:null});
@@ -502,7 +574,7 @@ export class Office {
     const att=ws.deserializeAttachment();
     if (!att || att.exp<=Date.now() || this.data.people[att.uid]?.suspended) { ws.close(4001,"session ended"); return; }
     if (message!=="ping") {
-      if(typeof message!=="string" || message.length>800)return;
+      if(typeof message!=="string" || message.length>1800)return;
       try { this.spaceEvent(ws,att,JSON.parse(message)); }
       catch { try { ws.send(JSON.stringify({type:"slow"})); } catch {} }
       return;
@@ -514,6 +586,7 @@ export class Office {
   webSocketClose(ws) {
     const uid = ws.deserializeAttachment()?.uid;
     if (uid !== undefined) this.seen.set(uid, Date.now());
+    if(!this.ctx.getWebSockets().some(w=>w!==ws&&w.deserializeAttachment()?.uid===uid))this.dropMeeting(uid);
     // 15秒の猶予後にオフライン表示へ切り替える (再接続のちらつき防止)
     this.ctx.storage.setAlarm(Date.now() + 16000).catch(() => {});
   }
@@ -547,8 +620,12 @@ export class Office {
       if (sid) this.run("DELETE FROM sessions WHERE sid=?", sid);
       this.run("INSERT INTO sessions VALUES(?,?,?)", k, id, Date.now() + 86400000);
       headers.append("Set-Cookie", cookie("dotSession", k, 86400));
+      this.touch(id);
+      const p=this.data.people[id];
+      if(p.idleOut){p.idleOut=false;p.mode=-1;this.persist()}
       this.seen.set(id, Date.now());
     };
+    this.expireIdle(now);
     this.cleanup(now);
 
     try {
@@ -704,6 +781,7 @@ export class Office {
 
       if (!x) return json({ error: "ログインしてください" }, 401);
       this.seen.set(uid, now);
+      if(op!=="state")this.touch(uid);
       const role = this.roleOf(uid), manager = role === "master" || role === "admin";
 
       if (op === "manageAccess" || op === "accessLog") {
@@ -742,6 +820,7 @@ export class Office {
         return json({ ok: true });
       }
       if (op === "logout") {
+        this.dropMeeting(uid);
         this.chatTokens.delete(uid);
         if (sid) this.run("DELETE FROM sessions WHERE sid=?", sid);
         this.sources.delete(uid);
@@ -803,13 +882,14 @@ export class Office {
         const until = Number(z.until || 0);
         check(!until || (until > now && until <= now + 365 * 86400000));
         Object.assign(x, {
-          allowWatch: z.allowWatch === true, hair: num(z.hair, 24), tint: num(z.tint, 26),
+          idleOut:false, allowWatch: z.allowWatch === true, hair: num(z.hair, 24), tint: num(z.tint, 26),
           shirt: num(z.shirt, 26), glasses: num(+z.glasses, 23), beard: num(z.beard ?? 0, 22),
-          head: num(z.head ?? 0, 22), face: num(z.face ?? 0, 22), skin: num(z.skin ?? 0, 21),
+          head: num(z.head ?? 0, 46), hand:num(z.hand??0,25), neck:num(z.neck??0,25), shoes:num(z.shoes??0,25), face: num(z.face ?? 0, 22), skin: num(z.skin ?? 0, 21),
           nick: str(z.nick ?? "", 32), place: str(z.place, 15), pref: str(z.pref, 12),
           mode: z.mode, day: day(), note: str(z.note, 60), until, fav: [...new Set(z.fav)],
           spot: /^((g[0-9]+:)?(m[0-9]|r[0-3])|s:(cafeteria|rooftop|server))$/.test(z.spot || "") ? z.spot : "",
         });
+        if(previousSpot===x.spot&&x.mode!==2)this.dropMeeting(uid);
         if(previousSpot!==x.spot)this.clearSpace(uid);
         this.persist();
         const source = this.sources.get(uid);

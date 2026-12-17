@@ -236,11 +236,9 @@ def build_assets():
         ("notice('集中時間が終了しました')","notice('集中時間が終了しました',focusDialog)"),
         ("toast(person(m.src).name+' さんから新着')","toast(person(m.src).name+' さんから新着',()=>openDirect(m.src,m.id),'該当メッセージを開く')"),
         ("toast(groups[group]+' に新着メッセージ')","toast(groups[group]+' に新着メッセージ',()=>openGroupPost(group,last),'グループの投稿を開く')"),
-        ("""class="wide mail" onclick="chat('+m.src+')" """.strip(),"""class="wide mail" onclick="openDirect('+m.src+','+m.id+')" """.strip()),
         ("""<div class="quote '+(m.src===uid?""","""<div data-post="'+m.id+'" class="quote '+(m.src===uid?"""),
         ("$('inbox').textContent='受信箱'+(lastId>Number(localStorage.getItem('dotRead'+uid)||0)?' ●':'')","refreshUnread()"),
         ("$('roomChat').title=groups[group]", "$('roomChat').title=groups[group];refreshUnread()"),
-        ("localStorage.setItem('dotRead'+uid,lastId);$('inbox').textContent='受信箱';", ""),
         ("if(feed.scrollHeight-feed.scrollTop-feed.clientHeight<55)", "if(!document.hidden&&feed.scrollHeight-feed.scrollTop-feed.clientHeight<55)"),
         ("function historyView(){let t=", "function historyView(){markConversation(chatId);let t="),
         ("少しお話できますか？<div class=row>","""少しお話できますか？<button class=wide onclick="openDirect('+m.src+','+m.id+')">会話を開く</button><div class=row>"""),
@@ -254,6 +252,12 @@ def build_assets():
     ]:
         assert app.count(old)==1,old
         app=app.replace(old,new)
+    start=app.index("function inbox(){")
+    end=app.index("function chat(i){",start)
+    assert app[start:end].strip().count("function ")==1
+    app=app[:start]+app[end:]
+    app=app.replace("function render(){", """function render(){
+ if(box.open&&$('areaFeed')&&($('areaFeed').dataset.key!==areaKey()||!areaKey().startsWith('g'+g+':')))box.close()""")
     app=resource("notifications.js")+"\n"+app
     return {
         "index.html": open(os.path.join(TEAM, "index.html"), encoding="utf-8").read(),

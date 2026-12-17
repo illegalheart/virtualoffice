@@ -20,6 +20,90 @@ const options={
  face:['顔小物','なし そばかす チーク ハート 星 絆創膏 ほくろ 涙 金ピアス 銀リング 真珠 マスク 黒マスク ヘッドセット 鼻ピアス そばかす濃 左眼帯 右眼帯 赤ライン 青ライン 小花 稲妻'.split(' ')],
  beard:['ひげ','なし 口ひげ 八の字 細口ひげ カール 英国風 ワイルド 顎ひげ 山羊ひげ 三角 スクエア うっすら 無精ひげ もみあげ 頬ひげ 囲み フルビアード ダンディ 船長 長ひげ 二股 白ひげ'.split(' ')]
 }
+// Compact pixel motifs. X outline, o white, + gold, # fabric.
+const pins=[
+ ['いちご','#eb365d','--ggg--/-ggggg-/-#####-/##o##o#/######o/-#o###-/--###--'],
+ ['さくらんぼ','#e72b58','---ggg-/--g--g-/-g---g-/###-###/#o#-#o#/###-###'],
+ ['すいか','#ed4260','---#---/--###--/-#X#X#-/#######/ooooooo/ggggggg'],
+ ['レモン','#ffc433','----gg-/-####g-/##oo###/#######/-#####-'],
+ ['桃','#f88daf','-gg--g-/--ggg--/-##-##-/#######/#o#####/-#####-/--###--'],
+ ['にんじん','#ff8032','-g-g-g-/--ggg--/-#####-/-#o###-/--###--/--###--/---#---'],
+ ['目玉焼き','#ffe14e','--ooo--/-ooooo-/oo###oo/oo###oo/-oooooo/--ooo--'],
+ ['プリン','#db692e','--###--/-#####-/-+++++-/-+++++-/+++++++/ooooooo'],
+ ['ドーナツ','#ff91bb','--###--/-#o###-/##---o#/o#---##/##---##/-##o##-/--+++--'],
+ ['きのこ','#e3474f','--###--/-##oo#-/o#####o/#######/--ooo--/--oXo--'],
+ ['桜','#ff8cb7','--#-#--/-#####-/##o#o##/-##+##-/##o#o##/--###--/--#-#--'],
+ ['ひまわり','#894226','--+--+-/-+++++-/++###++/-+###+-/++###++/-+++++-/--+-+--'],
+ ['四つ葉','#35c483','-##-##-/###-###/-#####-/---+---/-#####-/###-###/-##-##-'],
+ ['雪の結晶','#80dfff','-#-#-#-/--###--/#--#--#/#######/#--#--#/--###--/-#-#-#-'],
+ ['虹','#f16386','--###--/-#+++#-/#++g++#/#gg-gg#/ooo-ooo'],
+ ['惑星','#9678f8','--###--/-#o###+/-####++/--+++--/++####-/+#####-/--###--'],
+ ['音符','#3db8f1','--#####/--#####/--#---#/--#---#/###-###/###-###'],
+ ['雷雲','#99b5e8','--###--/-##oo#-/#######/--+++--/-+++---/---+---/--+----'],
+ ['ひよこ','#ffcf37','---#---/-#####-/#X###X#/###r###/-#####-/--###--'],
+ ['かえる','#69d75e','-##-##-/#o###o#/#X###X#/#######/-#XXX#-/--###--'],
+ ['パンダ','#fbfaf2','XX---XX/XXXXXXX/-#####-/#XX#XX#/#oX#Xo#/-##X##-/--###--'],
+ ['おばけ','#faf8ff','--###--/-#####-/##X#X##/#######/#######/#-###-#'],
+ ['ロボット','#63d9ee','---+---/---X---/XXXXXXX/X#####X/XoX#XoX/X#####X/XXXXXXX'],
+ ['ゲーム機','#ae85fb','-XXXXX-/X#####X/X#X##rX/XXXXX#X/X#X#X+X/XX---XX']
+]
+const props=[
+ ['手帳','#8e5bd9','XXXXXXX/X#o###X/X#o#+#X/X#o###X/X#o###X/XoooooX/XXXXXXX'],
+ ['資料','#3f91ea','-XXXXX-/XoooooX/Xo###oX/XoooooX/Xo###oX/XoooooX/XXXXXXX'],
+ ['封筒','#f47891','XXXXXXX/X#ooo#X/Xo#o#oX/Xoo#ooX/XoooooX/XXXXXXX'],
+ ['電卓','#51b6be','XXXXXX/XooooX/XXXXXX/X#o#oX/Xo#o#X/X#o#+X/XXXXXX'],
+ ['スマホ','#6ccaf3','-XXXX-/X####X/Xo###X/X####X/X####X/X####X/XXooXX/-XXXX-'],
+ ['カメラ','#8090a6','--XXX--/XXXXXXX/X#ooo#X/XoXXXoX/XoX#XoX/X#ooo#X/XXXXXXX'],
+ ['マイク','#aab1d5','-XXX-/X#o#X/X###X/-XXX-/--X--/--X--/--X--'],
+ ['ペンライト','#54e6f1','-###-/#ooo#/#ooo#/#ooo#/-###-/-XXX-/--X--/--X--'],
+ ['花束','#ed548b','-#--#--/###-###/-#-+#--/gg+++gg/-ogggo-/--o+o--/---g---'],
+ ['サボテン','#50c88c','--ggg--/g-gog-g/ggggggg/--ggg--/#######/-#####-/--###--'],
+ ['ソフトクリーム','#ff9dbe','---o---/--ooo--/-ooooo-/--ooo--/-#####-/--+++--/---+---'],
+ ['おにぎり','#2d344b','--ooo--/-ooooo-/ooooooo/oo###oo/oo###oo/-o###o-'],
+ ['タピオカ','#c18c5a','----X--/----X--/ooooooo/-#####-/-#X#X#-/-X#X#X-/-ooooo-'],
+ ['ラムネ','#4ddded','--oo--/--##--/-####-/#o####/#oooo#/#o###o/-####-'],
+ ['すし','#ff7e68','-#####-/##o##o#/ooooooo/ooooooo/-ooooo-'],
+ ['たい焼き','#db8d38','--##---/-####-#/#X#####/######o/-####-#/--##---'],
+ ['プレゼント','#ec4965','-++-++-/--+++--/###+###/+++++++/###+###/###+###/###+###'],
+ ['風車','#49c9e4','##--+++/###-++-/--#-+--/---o---/--+-#--/-++X###/+++X-##/---X---'],
+ ['星の杖','#be8e49','---+---/+++++++/-+++++-/--+++--/-+-+-+-/---#---/---#---/---#---'],
+ ['ハート棒','#f64172','-##-##-/#######/-#####-/--###--/---#---/---X---/---X---'],
+ ['虫眼鏡','#81d9fc','-XXX---/Xo##X--/X###X--/X###X--/-XXX---/----X--/-----X-/------X'],
+ ['鍵','#ffd252','-###---/#---#--/#---#--/-###---/---#---/---###-/---#---/---###-'],
+ ['小旗','#f44858','X######/X#ooo##/X######/X------/X------/X------/X------'],
+ ['招き猫','#fff8eb','#---#--/#####-#/#X#X#-#/##r####/-###-#-/##+###-/##+###-']
+]
+const trims=['ルビー','青空','若葉','藤','蜂蜜','墨','桜','雪']
+const dyes=palette('e63256 3294ed 26c585 a073ef ffbe35 393950 ff8bad fdfdff')
+const variants=names=>['なし',...names.flatMap(n=>trims.map(t=>n+'・'+t))]
+options.head[1].push(...pins.map(p=>p[0]))
+options.hand=['手持ち',['なし',...props.map(p=>p[0])]]
+options.neck=['首元',variants(['マフラー','蝶ネクタイ','ペンダント'])]
+options.shoes=['足元',variants(['スニーカー','ブーツ','ローファー'])]
+function gear(x,r,frame){
+ function stamp(item,left,top){
+  const [,color,rows]=item
+  const colors={X:'#211d32',o:'#fff',g:'#36bb65',r:'#ff6252','+':'#ffc63b','#':color}
+  rows.split('/').forEach((row,y)=>[...row].forEach((c,i)=>{if(colors[c])r(left+i,top+y,1,1,colors[c])}))
+ }
+ if(x.head>=22)stamp(pins[x.head-22],15,1)
+ if(x.neck){
+  const color=dyes[(x.neck-1)%8]
+  stamp(['',color,['XXXXXXXXXXXX/############/##o######o##/XXXXXXXXXXXX/--------###-/--------ooo-/--------###-','X##----##X/X###XX###X/X###oo###X/X##----##X','o------o/-o----o-/--o--o--/---++---/--+##+--/--+oo+--/---++---'][Math.floor((x.neck-1)/8)]],x.neck<=8?6:x.neck<=16?7:8,20)
+ }
+ if(x.shoes){
+  const color=dyes[(x.shoes-1)%8]
+  for(let i=0;i<2;i++){
+   const px=7+i*6,y=31-Number(frame===i+1)
+   r(px,y-2,5,2,color)
+   if(x.shoes<=8){r(px,y,5,1,'#fff');r(px+2,y-2,2,1,'#fff')}
+   else if(x.shoes<=16){r(px+1,y-4,3,3,color);r(px,y-4,5,1,'#211d32')}
+   else{r(px,y-2,5,1,'#211d32');r(px+1,y-2,3,1,'#ffca48')}
+  }
+ }
+ if(x.hand)stamp(props[x.hand-1],17,21-Number(frame===2))
+}
+
 function draw(c,x,frame=0){
  const ctx=c.getContext('2d'),ink='#211d32',skin=skins[x.skin||0],h=hairs[x.tint],s=shirts[x.shirt],a=x.hair,f=x.face||0,b=x.beard||0,j=x.head||0,e=+x.glasses
  ctx.clearRect(0,0,24,32)
@@ -80,7 +164,7 @@ function draw(c,x,frame=0){
  if([16,17].includes(f)){r(f===16?6:13,11,5,5,ink);r(5,12,14,1,ink)}
  if([3,4,5,6,7,20,21].includes(f))icon(5,15,({3:'#-#/###/-#-',4:'-+-/+++/-+-',5:'oo#oo',6:'X',7:'--#/--#/--#',20:'-#-/-+-/###',21:'-++/++-/-+-'})[f],f===7?'#239cfe':'#f15182')
  }
- if(j){
+ if(j&&j<22){
  if(j<=5||j>=18)icon(15,3,({1:'##---##/###+###/##---##',2:'--##--/-####-/##++##/-####-/--##--',3:'--+--/+++++/-+++-/++-++',4:'ooooo/-----/+++++',5:'-#-#-/#####/-###-/--#--',18:'---oo/--oo-/-oo--/o----',19:'-+++-/++o++/-+++-/--#--',20:'-++--/++---/++---/-+++-',21:'--#--/-#o#-/##oo#/-###-/--#--'})[j],j===21?'#33b9ed':'#ed5377')
  if(j===6)icon(6,0,'+----++----+/+++--++--+++/++++++++++++/++##++++##++','#dd4f4f')
  if([7,8,16].includes(j)){for(let k of [3,16])icon(k,0,j===7?'--X--/-X#X-/X###X':j===8?'XooX/X##X/X##X/XooX':'X---/XX--/XXX-/XXXX','#f991ab')}
@@ -89,6 +173,7 @@ function draw(c,x,frame=0){
  if(j===15)icon(8,0,'##----##/-##--##-/--####--/----#---','#49be50')
  if(j===17)icon(5,2,'------o------/-----o+o-----/o---o+++o---o/-ooooooooooo-','')
  }
+ gear(x,r,frame)
 }
 
 function desk(c){
@@ -257,7 +342,7 @@ function storeSettings(){let t=$('until').value,d=new Date(t);if(t&&(!(d>new Dat
  Object.assign(me(),{mode:+$('manual').value-1,allowWatch:$('allowWatch').checked,nick:$('nick').value.trim(),place:places[$('place').value],pref:prefs[$('pref').value],note:$('note').value.trim(),until:t?+d:0});g=me().g;pick=uid;save()}
 let draft,tab
 function editAvatar(){
- draft={skin:0,head:0,face:0,beard:0,...me(),glasses:+me().glasses}
+ draft={hand:0,neck:0,shoes:0,skin:0,head:0,face:0,beard:0,...me(),glasses:+me().glasses}
  modal('アバター編集','<div class=studio><div><canvas id=preview width=24 height=32></canvas><button class=wide onclick="editAvatar()">元に戻す</button></div><div><div id=parts></div><div id=choices></div><button class="primary wide" onclick="commitLook()">保存する</button></div></div>')
  showPart('hair')
 }
@@ -383,8 +468,17 @@ setInterval(()=>{
  draw(c,x,[0,1,5].includes(st(x))?1+n%2:0)
  let ctx=c.getContext('2d')
  if([3,7].includes(st(x))){
- ctx.fillStyle='#462a32';ctx.fillRect(6,22,9,6);ctx.fillStyle='#fff';ctx.fillRect(7,23,7,4)
- ctx.fillRect(15,23,2,3);ctx.fillRect(10,19-n%3,1,2)
+ // Keep the steam to the left of the chin and clear of right-hand props.
+ ctx.fillStyle='#422937';ctx.fillRect(1,23,9,6)
+ ctx.fillStyle='#fff7eb';ctx.fillRect(2,24,7,4);ctx.fillRect(0,24,2,3)
+ ctx.fillStyle='#995033';ctx.fillRect(3,24,5,1)
+ ctx.fillStyle='#9bd5dd';ctx.fillRect(2,27,7,1)
+ for(let i=0;i<3;i++){
+  const left=2+i*3,top=20-(n+i)%2
+  ctx.fillStyle='#fff'
+  ctx.fillRect(left,top+1,1,2)
+  ctx.fillRect(left-1,top,1,1)
+ }
  }else if([2,6].includes(st(x))&&n%8<3){ctx.fillStyle='#af5145';ctx.fillRect(11,16,2,2)}
  }
 },380)
