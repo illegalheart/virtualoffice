@@ -70,9 +70,8 @@ async function start(){"""),
     # --- メッセージ編集・削除 (編集済み/削除済みが分かる表示) ---
     ("function message(m){return '<div class=\"quote '+(m.src===uid?'mine':'')+'\"><small>'+esc(person(m.src).name)+' ・ '+new Date(m.t).toLocaleString('ja-JP')+'</small><br>'+(m.kind==='note'?'📌 ':'')+esc(m.body)+'</div>'}",
      """function msgMeta(m){return !m.deleted&&m.edited?' <span title="'+new Date(m.edited).toLocaleString('ja-JP')+'に編集">（編集済み）</span>':''}
-function msgBody(m){return m.deleted?'<span style="color:#8a94a6;font-style:italic">このメッセージは削除されました</span>':esc(m.body)}
-function msgActions(kind,m){return m.src===uid&&!m.deleted?'<div style="text-align:right"><button style="padding:2px 10px;font-size:12px" onclick="editMsg(\\''+kind+'\\','+m.id+')">編集</button> <button style="padding:2px 10px;font-size:12px" onclick="deleteMsg(\\''+kind+'\\','+m.id+')">削除</button></div>':''}
-async function editMsg(kind,id){let m=(kind==='group'?data.groupMessages:data.messages).find(v=>v.id===id);if(!m)return;let text=prompt('メッセージを編集',m.body);if(text===null)return;text=text.trim();if(!text||text===m.body)return;await action(kind==='group'?'editGroup':'editMessage',{id,text},false)}
+function msgBody(m){return m.deleted?'<span style="color:#8a94a6;font-style:italic">このメッセージは削除されました</span>':'<span class=chatBody>'+esc(m.body)+'</span>'}
+function msgActions(kind,m){return m.src===uid&&!m.deleted?'<div style="text-align:right"><button type=button style="padding:5px 12px;font-size:13px" onclick="editMsg(\\''+kind+'\\','+m.id+')">編集</button> <button style="padding:2px 10px;font-size:12px" onclick="deleteMsg(\\''+kind+'\\','+m.id+')">削除</button></div>':''}
 async function deleteMsg(kind,id){if(!confirm('このメッセージを削除しますか？\\n削除したことは相手にも表示されます。'))return;await action(kind==='group'?'deleteGroup':'deleteMessage',{id},false)}
 function message(m,actions){return '<div class="quote '+(m.src===uid?'mine':'')+'"><small>'+esc(person(m.src).name)+' ・ '+new Date(m.t).toLocaleString('ja-JP')+msgMeta(m)+'</small><br>'+(m.kind==='note'&&!m.deleted?'📌 ':'')+msgBody(m)+(actions?msgActions('dm',m):'')+'</div>'}"""),
     ("t.innerHTML=data.messages.filter(m=>m.src===chatId||m.dst===chatId).map(message).join('')",

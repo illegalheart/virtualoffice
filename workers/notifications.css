@@ -20,3 +20,11 @@
 .conversation span{font-weight:400;color:#455778}
 .conversation div{font-size:12px;text-align:right}
 .conversation b{background:#c7162c;border-radius:15px;padding:2px 7px;color:white}
+
+.chatBody{white-space:pre-wrap;overflow-wrap:anywhere}
+.chatEdit{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.chatEdit h2{margin:0;font-size:20px}
+.chatEdit textarea{line-height:1.6;resize:vertical;font-size:16px}
+.chatEdit [role=alert]{color:#a12c35}
+.chatEdit [role=alert]:empty{display:none}
+.chatEdit .row{justify-content:flex-end}

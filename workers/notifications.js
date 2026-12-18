@@ -167,3 +167,45 @@ function renderMail(kind=$('mailList')?.dataset.kind){
  }
  if(!list.childElementCount)list.textContent=q?'一致する会話がありません':'まだ会話がありません'
 }
+
+// Keep the editor outside the periodically refreshed message list.
+function editMsg(kind,id){
+ const group=kind==='group'
+ const current=()=> (group?data.groupMessages:data.messages)?.find(m=>m.id===id&&m.src===uid&&!m.deleted)
+ const original=current()
+ if(!original)return toast('このメッセージは編集できません')
+ const dialog=document.createElement('dialog')
+ dialog.setAttribute('aria-labelledby','chatEditTitle')
+ dialog.innerHTML='<form class="chatEdit"><h2 id=chatEditTitle>メッセージを編集</h2>'+
+  '<textarea aria-label="メッセージ本文" rows=6 maxlength=500 required autofocus></textarea>'+
+  '<small>Enter で改行 ・ 500文字まで</small><div role=alert></div>'+
+  '<div class=row><button type=button>キャンセル</button><button class=primary type=submit>保存</button></div></form>'
+ const form=dialog.querySelector('form'),field=form.querySelector('textarea'),error=form.querySelector('[role=alert]')
+ const [cancel,save]=form.querySelectorAll('button')
+ field.value=original.body
+ field.oninput=()=>{save.disabled=!field.value.trim()||field.value.trim()===original.body;error.textContent=''}
+ field.oninput()
+ cancel.onclick=()=>dialog.close()
+ dialog.oncancel=e=>{if(field.readOnly)e.preventDefault()}
+ dialog.onclose=()=>dialog.remove()
+ form.onsubmit=async e=>{
+  e.preventDefault()
+  const text=field.value.trim()
+  if(!text||save.disabled)return
+  if(current()?.body!==original.body){
+   error.textContent='元のメッセージが変更されました。内容を確認してから開き直してください。'
+   return
+  }
+  field.readOnly=cancel.disabled=save.disabled=true
+  try{
+   await update(group?'editGroup':'editMessage',{id,text})
+   dialog.close()
+  }catch(err){
+   error.textContent=err.message||'保存できませんでした。もう一度お試しください。'
+   field.readOnly=cancel.disabled=save.disabled=false
+  }
+ }
+ document.body.append(dialog)
+ dialog.showModal()
+ field.setSelectionRange(field.value.length,field.value.length)
+}
