@@ -850,12 +850,19 @@ export class Office {
   gmailRow(){
     return this.one("SELECT * FROM gmail_sender WHERE id=1");
   }
+  // workerd accepts manual/follow only. Reject redirects before decoding an OAuth response.
+  async gmailJSON(url,opts,message){
+    try{
+      const res=await timeoutFetch(url,{...opts,redirect:"manual"},12000);
+      if(res.ok)return await res.json();
+    }catch{}
+    fail(message);
+  }
   async gmailToken(fields){
     const cfg=this.gmailConfig();
-    const res=await timeoutFetch(providers.google[1],{method:"POST",redirect:"error",
-      body:new URLSearchParams({client_id:cfg.id,client_secret:cfg.secret,...fields})});
-    const data=await res.json();
-    check(res.ok&&data.access_token,"送信用のGoogle連携を確認してください");
+    const data=await this.gmailJSON(providers.google[1],{method:"POST",
+      body:new URLSearchParams({client_id:cfg.id,client_secret:cfg.secret,...fields})},"送信用のGoogle認証情報を取得できませんでした。再度接続してください");
+    check(data.access_token,"送信用のGoogle連携を確認してください");
     return data;
   }
   async gmailCrypt(origin,value,iv){
@@ -874,10 +881,10 @@ export class Office {
     guard();
     const data=await this.gmailToken({grant_type:"authorization_code",code,code_verifier:a.verifier,redirect_uri:origin+"/callback/office-mail"});
     check(data.refresh_token&&data.scope?.split(" ").includes("https://www.googleapis.com/auth/gmail.send"),"メール送信権限を許可してください");
-    const response=await timeoutFetch(providers.google[2],{redirect:"error",headers:{Authorization:"Bearer "+data.access_token}});
-    const info=await response.json();
-    check(response.ok&&info.email_verified===true&&info.email?.toLowerCase()===cfg.from,"指定した送信元アカウントを選択してください");
-    const cipher=await this.gmailCrypt(origin,data.refresh_token);
+    const info=await this.gmailJSON(providers.google[2],{headers:{Authorization:"Bearer "+data.access_token}},
+      "送信元のメールアドレスをGoogleに確認できませんでした");
+    check(info.email_verified===true&&info.email?.toLowerCase()===cfg.from,"指定した送信元アカウントを選択してください");
+    const cipher=await this.gmailCrypt(origin,data.refresh_token).catch(()=>fail("送信用の認証情報を暗号化できませんでした"));
     guard();
     this.run("INSERT INTO gmail_sender VALUES(1,?,?,?,0,0)",cfg.from,origin,cipher);
     this.record(a.uid,"通知用Gmailを接続");
@@ -894,7 +901,7 @@ export class Office {
         "MIME-Version: 1.0","Content-Type: text/plain; charset=UTF-8","Content-Transfer-Encoding: base64","",
         base(text).match(/.{1,76}/g).join("\r\n")].join("\r\n");
       check(this.gmailRow()?.cipher===row.cipher);
-      const res=await timeoutFetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",{method:"POST",redirect:"error",
+      const res=await timeoutFetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",{method:"POST",redirect:"manual",
         headers:{Authorization:"Bearer "+access_token,"Content-Type":"application/json"},body:JSON.stringify({raw:b64url(enc.encode(message))})});
       check(res.ok);
       this.run("UPDATE gmail_sender SET sent=sent+1 WHERE cipher=?",row.cipher);
@@ -1066,7 +1073,7 @@ export class Office {
     if(g)return this.gmailSend(g,to,subject,text);
     const {MAIL_FROM,RESEND_API_KEY}=this.env;
     const res=await timeoutFetch("https://api.resend.com/emails",{
-      method:"POST",redirect:"error",
+      method:"POST",redirect:"manual",
       headers:{Authorization:"Bearer "+RESEND_API_KEY,"Content-Type":"application/json","Idempotency-Key":key},
       body:JSON.stringify({from:MAIL_FROM,to:[to],subject,text})
     },7000);

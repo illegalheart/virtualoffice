@@ -1036,8 +1036,10 @@ eq("forged gate cookie 401", res.status, 401);
   session=owner;
   await call("relayRemove",{confirm});
   Object.assign(lab.env,{OAUTH_MAIL_ID:"mail-only",OAUTH_MAIL_SECRET:"mail-secret",OAUTH_MAIL_FROM:"notify@example.org"});
-  let email="other@example.org",mime="";
+  let email="other@example.org",mime="",redirectMail=true;
   globalThis.fetch=async (url,o)=>{
+    if(o.redirect!=="manual")throw Error("Mail requests must use workerd manual redirect handling");
+    if(redirectMail)return Response.redirect("https://example.org/untrusted");
     if(url==="https://oauth2.googleapis.com/token")return Response.json({access_token:"access",refresh_token:"saved-refresh",scope:"openid email https://www.googleapis.com/auth/gmail.send"});
     if(url==="https://openidconnect.googleapis.com/v1/userinfo")return Response.json({email,email_verified:true});
     if(url==="https://gmail.googleapis.com/gmail/v1/users/me/messages/send"){
@@ -1053,6 +1055,10 @@ eq("forged gate cookie 401", res.status, 401);
     const state=q.get("state");
     return ()=>lab.fetch(new Request(q.get("redirect_uri")+"?code=test&state="+state,{headers:{Cookie:owner+"; dotFlow="+state}}));
   }
+  const blocked=await (await startMail())();
+  eq("reject OAuth redirect",blocked.status,400);
+  eq("safe token error",(await blocked.text()).includes("送信用のGoogle認証情報を取得できませんでした"),true);
+  redirectMail=false;
   eq("reject different account",(await (await startMail())()).status,400);
   email=lab.env.OAUTH_MAIL_FROM;
   const finish=await startMail();
