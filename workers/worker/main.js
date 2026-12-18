@@ -172,6 +172,7 @@ export class Office {
   setupOperations(){
     for(const schema of [
       "waiting(uid INTEGER,target INTEGER,expires INTEGER,ready INTEGER,PRIMARY KEY(uid,target))",
+      "desktops(uid INTEGER PRIMARY KEY,rev INTEGER,layout TEXT)",
       "phrases(uid INTEGER PRIMARY KEY,items TEXT)",
       "pin_details(id INTEGER PRIMARY KEY,src INTEGER,dst INTEGER,shade INTEGER,priority INTEGER,reply INTEGER,seen INTEGER,at INTEGER)",
       "delegates(uid INTEGER PRIMARY KEY,g INTEGER)",
@@ -921,6 +922,21 @@ export class Office {
     }
     return notify;
   }
+  desktop(uid,b){
+    // Positions are fractions of the free span after subtracting the sprite size.
+    const current=this.one("SELECT rev,layout FROM desktops WHERE uid=?",uid);
+    const rev=current?.rev??0;
+    if(b.op==="desktop")return {rev,layout:current?JSON.parse(current.layout):null};
+    check(b.rev===rev,"別の画面で保存されました。開き直して最新の配置を確認してください");
+    this.throttle("desktop"+uid,30,60000);
+    const {wood,items}=b.layout;
+    check(Array.isArray(items)&&items.length<=40,"小物は40個まで配置できます");
+    const layout={wood:num(wood,4),items:items.map(({kind,x,y,size})=>({
+      kind:num(kind,24),x:num(x,10001),y:num(y,10001),size:num(size,3)
+    }))};
+    this.run("INSERT OR REPLACE INTO desktops VALUES(?,?,?)",uid,rev+1,JSON.stringify(layout));
+    return {rev:rev+1,layout};
+  }
   collaborationState(uid){
     const locks={};
     for(const [key,l] of Object.entries(this.data.roomLocks||{}))locks[key]={owner:l.owner,inside:l.inside.includes(uid)};
@@ -1414,6 +1430,7 @@ export class Office {
         this.revoke(target);
         this.record(uid,"社員削除 "+data.people[target].name);
         this.run("DELETE FROM delegates WHERE uid=?",target);
+        this.run("DELETE FROM desktops WHERE uid=?",target);
         this.run("DELETE FROM phrases WHERE uid=?",target);
         this.run("DELETE FROM waiting WHERE uid=? OR target=?",target,target);
         this.run("DELETE FROM pin_details WHERE dst=?",target);
@@ -1490,6 +1507,7 @@ export class Office {
           "選択した席は使用中です。別の席を選んでください");
         x.seat = seat; data.rev = (data.rev || 0) + 1; this.persist();
       }
+      if(op==="desktop"||op==="saveDesktop")return json(this.desktop(uid,b));
       if(op==="sentPins")return json(this.all("SELECT id,dst,shade,priority,reply,seen,at FROM pin_details WHERE src=? ORDER BY id DESC LIMIT 100",uid));
       if(op==="collaborate"){
         const audience=this.collaborate(uid,b);

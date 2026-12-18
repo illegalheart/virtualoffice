@@ -676,6 +676,23 @@ eq("forged gate cookie 401", res.status, 401);
  session="";
  await call("register",{email:"b@example.com",name:"Member",password,code});
  const member=session;
+ {
+   const item={kind:23,x:10000,y:0,size:2},layout={wood:3,items:[item,{...item,x:1873}]};
+   const save=(rev,items,wood=3)=>call("saveDesktop",{rev,layout:{wood,items}});
+   eq("initial desktop",await call("desktop"),{rev:0,layout:null});
+   eq("personal desktop saved",await save(0,layout.items),{rev:1,layout});
+   eq("stale desktop rejected",await save(0,[]),400);
+   eq("invalid finish rejected",await save(1,[],4),400);
+   for(const bad of [{x:-1},{y:10001},{kind:24},{size:3},{x:1.5}])
+     eq("invalid desktop field "+JSON.stringify(bad),await save(1,[{...item,...bad}]),400);
+   eq("desktop item cap",await save(1,Array(41).fill(item)),400);
+   session=root;
+   eq("desktop private even from master",await call("desktop",{uid:1}),{rev:0,layout:null});
+   await call("saveDesktop",{uid:1,rev:0,layout:{wood:0,items:[]}});
+   session=member;
+   eq("layout and order retained",(await call("desktop")).layout,layout);
+   eq("empty desk stays empty",(await save(1,[])).layout.items,[]);
+ }
  eq("member cannot list invitations",await call("tickets",{g:0}),400);
  eq("member cannot change delegates",await call("delegate",{target:1,g:1}),400);
  eq("member cannot list activity",await call("events"),400);
