@@ -1,14 +1,21 @@
 async function relayPanel(info=null,notice=''){
  const r=info||await api('relayInfo')
- opPage('自社メール配信',`
-   <article><b>${r.external?'外部配信が設定済み':r.connected?'接続中':r.paired?'接続待ち':'未設定'}</b>
+ opPage('メール配信設定',`
+   ${r.external||r.paired?'':`<article><b>Gmail 配信 ・ ${r.gmail?'接続済み':r.gmailFrom?'未接続':'初期設定が必要です'}</b>
+   ${r.gmail?`<p>${esc(r.gmail.from)}</p><small>Gmail 受付 ${r.gmail.sent}件 ・ 失敗 ${r.gmail.failed}件</small>`:
+   r.gmailFrom?'<p>'+esc(r.gmailFrom)+'</p><small>送信元の確認とメール送信を許可してください。受信メールは読み取りません。</small>':
+   '<p>送信用のGoogle OAuth設定が必要です。社内ログインと別に OAUTH_MAIL_ID、OAUTH_MAIL_SECRET、OAUTH_MAIL_FROM をサーバーに登録してください。</p><small>リダイレクトURI　'+esc(r.origin)+'/callback/office-mail</small>'}
+   ${r.gmail||r.gmailFrom?'<label>マスターのパスワード<input type=password autocomplete=current-password id=gmailPass></label>':''}
+   ${r.gmail?'<button id=gmailTest>自分のログイン用メールにテスト送信</button><button id=gmailStop>Gmail配信を停止して接続を解除</button>':r.gmailFrom?'<button class=primary id=gmailStart>送信用Googleアカウントを接続</button>':''}</article>`}
+   ${r.gmail?'':`
+   <article><b>Postfix ・ ${r.external?'外部配信が設定済み':r.connected?'接続中':r.paired?'接続待ち':'未設定'}</b>
    <p>${esc(r.from||'送信元未設定')}</p>
-   <small>最終接続　${r.last?opTime(r.last):'なし'}<br>通知利用者 ${r.users}人 ・ 送信待ち ${r.pending}件<br>Postfix 受付 ${r.sent}件 ・ 引渡し失敗 ${r.failed}件</small></article>
+   <small>最終接続　${r.last?opTime(r.last):'なし'}<br>通知利用者 ${r.users}人 ・ 送信待ち ${r.pending}件<br>Postfix 受付 ${r.sent}件 ・ 引渡し失敗 ${r.failed}件</small></article>`}
    ${notice?'<div class=quote role=status>'+esc(notice)+'</div>':''}
    <small>社員の確認済み通知先を自動で使います。メール通知は初期オフです。本文や社員名は送りません。</small>
    ${r.secret?'<label>接続キー（この画面でのみ表示）'+opSecret(r.secret)+'</label><small>キーは通知先や確認メールにアクセスできるため、配信サーバーの管理者だけで保管してください。</small>':''}
    ${opBtn('状態を更新','relayPanel()')}
-   ${r.external?'':`<details ${!r.paired||r.secret?'open':''}><summary>Postfix サーバーの接続手順</summary>
+   ${r.external||r.gmail?'':`<details ${!r.paired||r.secret?'open':''}><summary>Postfix サーバーの接続手順</summary>
    <p>① 自社ドメインの送信元を入力し、キーを発行します。<br>② Postfix を設定した Linux で、配布版の server/mail-agent.mjs を起動します。<br>③ 接続中になったらテストメールを確認します。</p>
    <small>OFFICE_URL　${esc(r.origin)}<br>MAIL_FROM　${esc(r.from||'送信元メールアドレス')}<br>OFFICE_MAIL_KEY　発行した接続キー</small></details>
    <label>送信元メールアドレス<input type=email id=relayFrom value="${esc(r.from||'')}" placeholder="office@example.com"></label>
@@ -16,6 +23,15 @@ async function relayPanel(info=null,notice=''){
    <button id=relayPair>${r.paired?'接続キーを再発行':'接続キーを発行'}</button>
    ${r.connected?'<button id=relayTest class=primary>自分のログイン用メールにテスト送信</button>':''}
    ${r.paired?'<button id=relayRemove>接続を解除して配信停止</button>':''}`}`)
+ for(const op of ['gmailStart','gmailTest','gmailStop']){
+  const button=$(op)
+  if(button)button.onclick=()=>opRun(async()=>{
+   if(op==='gmailStop'&&!confirm('送信待ちと確認コードを取り消し、保存した接続情報を削除しますか？'))return
+   const result=await api(op,{confirm:$('gmailPass').value})
+   if(op==='gmailStart'){location.assign(result.url);return}
+   if(button.isConnected&&box.open)await relayPanel(result,op==='gmailTest'?'Gmail がテストメールを受け付けました。':'接続情報を削除しました。Googleアカウント側でもアクセス権を取り消せます。')
+  },button)
+ }
  for(const op of ['relayPair','relayTest','relayRemove']){
   const button=$(op)
   if(button)button.onclick=()=>opRun(async()=>{
@@ -34,7 +50,7 @@ async function mailPanel(message=''){
  const button=s.verified||!s.ready?'設定を保存':s.pending?'確認コードを再送':'確認コードを送る'
  modal('メール通知',`<section class=ops id=mailPanel>
   <div class=quote role=status>${message?esc(message)+'<br>':''}${status}</div>
-  ${!s.ready&&me().role==='master'?opBtn('自社メール配信を設定','relayPanel()'):''}
+  ${!s.ready&&me().role==='master'?opBtn('メール配信を設定','relayPanel()'):''}
   ${s.failed?'<small class=warn>通知を配信できませんでした。送信枠と配信設定を管理者にご確認ください。</small>':''}
   ${s.pending?`<form id=mailVerify><label>確認コード（10分間有効）<input name=code inputmode=numeric autocomplete=one-time-code pattern="[0-9]{8}" maxlength=8 required placeholder="メールに届いた8桁の数字"></label>
     <button class="primary wide">確認して通知を開始</button></form>`:''}

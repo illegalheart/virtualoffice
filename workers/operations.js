@@ -20,7 +20,7 @@ function operations(){
  opBtn('🔑 社員招待コード','ticketsUI()')+opBtn('🎫 外部ゲスト','visitsUI()')+
  opBtn('💻 ログイン端末','deviceUI()')+opBtn('📜 操作履歴','eventsUI()')+
  opBtn('📊 サーバー使用状況','usageUI()')+
- (master?opBtn('📨 自社メール配信','relayPanel()')+opBtn('🏷 部署別管理者','delegateUI()')+opBtn('📥 CSV一括登録','csvUI()')+opBtn('💾 バックアップ・復元','vaultUI()'):'')+'</div>','admin()')
+ (master?opBtn('📨 メール配信設定','relayPanel()')+opBtn('🏷 部署別管理者','delegateUI()')+opBtn('📥 CSV一括登録','csvUI()')+opBtn('💾 バックアップ・復元','vaultUI()'):'')+'</div>','admin()')
 }
 async function deviceUI(ref){
  if(ref&&!confirm('この端末をログアウトしますか？'))return

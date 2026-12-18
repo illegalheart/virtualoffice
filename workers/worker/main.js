@@ -191,6 +191,7 @@ export class Office {
       "daily(date TEXT PRIMARY KEY,hits INTEGER)",
       "private_names(viewer INTEGER,target INTEGER,label TEXT,PRIMARY KEY(viewer,target))",
       "mail_settings(uid INTEGER PRIMARY KEY,address TEXT,custom INTEGER,mask INTEGER,verified INTEGER,failed INTEGER,enabled INTEGER)",
+      "gmail_sender(id INTEGER PRIMARY KEY,sender TEXT,origin TEXT,cipher TEXT,sent INTEGER,failed INTEGER)",
       "mail_relay(id INTEGER PRIMARY KEY,proof TEXT,sender TEXT,origin TEXT,last INTEGER,sent INTEGER,failed INTEGER)",
       "mail_dispatch(k TEXT PRIMARY KEY,uid INTEGER,address TEXT,subject TEXT,body TEXT,kind TEXT,exp INTEGER,due INTEGER,tries INTEGER,lease TEXT)",
       "mail_queue(k TEXT PRIMARY KEY,uid INTEGER,counts TEXT,g INTEGER,due INTEGER,tries INTEGER)",
@@ -842,16 +843,78 @@ export class Office {
   // 1分ごとの定期処理: 在席同期refresh・期限切れ掃除・時刻経過による表示変化の反映
   // Contact details stay out of shared state, backups, events and notification bodies.
   // A paired Postfix host can only claim server-generated messages. It cannot specify recipients.
+  gmailConfig(){
+    const {OAUTH_MAIL_ID:id,OAUTH_MAIL_SECRET:secret,OAUTH_MAIL_FROM:from}=this.env;
+    if(id&&secret&&id!==this.env.OAUTH_GOOGLE_ID&&this.mailAddress(from))return {id,secret,from:from.toLowerCase()};
+  }
+  gmailRow(){
+    return this.one("SELECT * FROM gmail_sender WHERE id=1");
+  }
+  async gmailToken(fields){
+    const cfg=this.gmailConfig();
+    const res=await timeoutFetch(providers.google[1],{method:"POST",redirect:"error",
+      body:new URLSearchParams({client_id:cfg.id,client_secret:cfg.secret,...fields})});
+    const data=await res.json();
+    check(res.ok&&data.access_token,"送信用のGoogle連携を確認してください");
+    return data;
+  }
+  async gmailCrypt(origin,value,iv){
+    const cfg=this.gmailConfig();
+    const key=await crypto.subtle.importKey("raw",await crypto.subtle.digest("SHA-256",enc.encode("office-mail:"+cfg.secret)),"AES-GCM",false,["encrypt","decrypt"]);
+    const alg={name:"AES-GCM",iv:iv||crypto.getRandomValues(new Uint8Array(12)),additionalData:enc.encode(JSON.stringify([origin,cfg.id,cfg.from]))};
+    if(!iv)return btoa(String.fromCharCode(...alg.iv,...new Uint8Array(await crypto.subtle.encrypt(alg,key,enc.encode(value)))));
+    return new TextDecoder().decode(await crypto.subtle.decrypt(alg,key,value));
+  }
+  async gmailFinish(a,sid,origin,code){
+    const cfg=this.gmailConfig();
+    const session=await digest(sid);
+    const guard=()=>check(cfg&&code&&a.session===session&&a.origin===origin&&a.exp>Date.now()&&
+      this.one("SELECT uid FROM sessions WHERE sid=? AND exp>?",sid,Date.now())?.uid===a.uid&&this.roleOf(a.uid)==="master"&&
+      !this.relay()&&!this.env.RESEND_API_KEY&&!this.gmailRow(),"接続を開始したマスターで再度お試しください");
+    guard();
+    const data=await this.gmailToken({grant_type:"authorization_code",code,code_verifier:a.verifier,redirect_uri:origin+"/callback/office-mail"});
+    check(data.refresh_token&&data.scope?.split(" ").includes("https://www.googleapis.com/auth/gmail.send"),"メール送信権限を許可してください");
+    const response=await timeoutFetch(providers.google[2],{redirect:"error",headers:{Authorization:"Bearer "+data.access_token}});
+    const info=await response.json();
+    check(response.ok&&info.email_verified===true&&info.email?.toLowerCase()===cfg.from,"指定した送信元アカウントを選択してください");
+    const cipher=await this.gmailCrypt(origin,data.refresh_token);
+    guard();
+    this.run("INSERT INTO gmail_sender VALUES(1,?,?,?,0,0)",cfg.from,origin,cipher);
+    this.record(a.uid,"通知用Gmailを接続");
+  }
+  async gmailSend(row,to,subject,text){
+    try{
+      check(this.mailAddress(to)&&this.gmailConfig()?.from===row.sender);
+      const bytes=Uint8Array.from(atob(row.cipher),c=>c.charCodeAt(0));
+      const refresh_token=await this.gmailCrypt(row.origin,bytes.slice(12),bytes.slice(0,12));
+      const {access_token}=await this.gmailToken({grant_type:"refresh_token",refresh_token});
+      const base=s=>btoa(String.fromCharCode(...enc.encode(s)));
+      const words=s=>s.match(/.{1,12}/gu).map(v=>"=?UTF-8?B?"+base(v)+"?=").join("\r\n ");
+      const message=["From: "+words("ドットオフィス")+" <"+row.sender+">","To: "+to,"Subject: "+words(subject),
+        "MIME-Version: 1.0","Content-Type: text/plain; charset=UTF-8","Content-Transfer-Encoding: base64","",
+        base(text).match(/.{1,76}/g).join("\r\n")].join("\r\n");
+      check(this.gmailRow()?.cipher===row.cipher);
+      const res=await timeoutFetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",{method:"POST",redirect:"error",
+        headers:{Authorization:"Bearer "+access_token,"Content-Type":"application/json"},body:JSON.stringify({raw:b64url(enc.encode(message))})});
+      check(res.ok);
+      this.run("UPDATE gmail_sender SET sent=sent+1 WHERE cipher=?",row.cipher);
+    }catch{
+      this.run("UPDATE gmail_sender SET failed=failed+1 WHERE cipher=?",row.cipher);
+      throw Error("メール送信に失敗しました。管理者は通知用のGoogle接続を確認してください");
+    }
+  }
+
   relay(){
     return this.one("SELECT * FROM mail_relay WHERE id=1");
   }
-  async relaySettings(uid,sid,b,origin){
+  async relaySettings(uid,sid,b,origin,headers){
     const auth=this.one("SELECT * FROM auth WHERE id=?",uid);
     const guard=()=>check(this.roleOf(uid)==="master"&&this.one("SELECT uid FROM sessions WHERE sid=? AND exp>?",sid,Date.now())?.uid===uid&&this.one("SELECT hash FROM auth WHERE id=?",uid)?.hash===auth.hash,"マスター権限を確認してください");
     guard();
     const status=()=>{
       const r=this.relay();
-      return {paired:!!r,connected:!!r?.last&&r.last>Date.now()-180000,from:r?.sender,last:r?.last,
+      const g=this.gmailRow();
+      return {gmailFrom:this.gmailConfig()?.from,gmail:g?{from:g.sender,sent:g.sent,failed:g.failed}:null,paired:!!r,connected:!!r?.last&&r.last>Date.now()-180000,from:r?.sender,last:r?.last,
         sent:r?.sent||0,failed:r?.failed||0,origin:r?.origin||origin,
         pending:this.one("SELECT count(*) n FROM mail_dispatch WHERE exp>?",Date.now()).n,
         users:this.one("SELECT count(*) n FROM mail_settings WHERE verified=1 AND enabled=1").n,
@@ -862,6 +925,37 @@ export class Office {
     const hash=await hashPw(str(b.confirm,150),auth.salt);
     guard();
     check(timingSafeEqual(hash,auth.hash),"マスター本人のパスワードを確認してください");
+    if(b.op==="gmailStart"){
+      const cfg=this.gmailConfig();
+      check(cfg&&!this.relay()&&!this.gmailRow()&&!this.env.RESEND_API_KEY,"送信用のGoogle設定を確認してください");
+      check(origin.startsWith("https://")||origin.startsWith("http://localhost:"));
+      const state=token(),verifier=token(),exp=Date.now()+300000;
+      const session=await digest(sid),challenge=await digest(verifier);
+      guard();
+      this.run("INSERT INTO oauth_states VALUES(?,?,?)",state,JSON.stringify({uid,p:"office-mail",origin,session,verifier,exp}),exp);
+      headers.append("Set-Cookie",cookie("dotFlow",state,300));
+      return {url:providers.google[0]+"?"+new URLSearchParams({client_id:cfg.id,redirect_uri:origin+"/callback/office-mail",
+        response_type:"code",scope:"openid email https://www.googleapis.com/auth/gmail.send",access_type:"offline",prompt:"consent select_account",
+        login_hint:cfg.from,state,code_challenge:challenge,code_challenge_method:"S256"})};
+    }
+    if(b.op==="gmailStop"){
+      check(this.gmailRow());
+      this.ctx.storage.transactionSync(()=>{
+        this.run("DELETE FROM gmail_sender");
+        this.run("DELETE FROM mail_queue");
+        this.run("DELETE FROM mail_challenge");
+        this.record(uid,"通知用Gmailを解除");
+      });
+      return status();
+    }
+    if(b.op==="gmailTest"){
+      const row=this.gmailRow();
+      check(row&&this.mailAddress(auth.email),"ログイン用メールを確認してください");
+      this.throttle("relayTest:"+uid,1,60000);
+      check(this.reserveMail(),"送信枠の上限です");
+      await this.gmailSend(row,auth.email,"ドットオフィス｜配信テスト","メール通知の接続テストです。");
+      return status();
+    }
     if(b.op==="relayTest"){
       const r=this.relay();
       check(r?.last&&r.last>Date.now()-180000,"配信サーバーの接続を確認してください");
@@ -880,6 +974,7 @@ export class Office {
       check(this.mailAddress(sender)&&!sender.startsWith("-"),"送信元アドレスを確認してください");
       proof=await digest(secret);
       guard();
+      check(!this.gmailRow(),"先にGmailを解除してください");
     }else check(b.op==="relayRemove"&&this.relay());
     this.ctx.storage.transactionSync(()=>{
       this.run("DELETE FROM mail_relay");
@@ -936,6 +1031,8 @@ export class Office {
     return json({jobs});
   }
   mailReady(){
+    const g=this.gmailRow();
+    if(g)return this.gmailConfig()?.from===g.sender;
     if(this.relay()?.last)return true;
     const {RESEND_API_KEY,MAIL_FROM,MAIL_ORIGIN}=this.env;
     if(!RESEND_API_KEY||!MAIL_FROM||!MAIL_ORIGIN)return false;
@@ -965,6 +1062,8 @@ export class Office {
       this.stageMail(uid,to,subject,text,key,kind);
       return;
     }
+    const g=this.gmailRow();
+    if(g)return this.gmailSend(g,to,subject,text);
     const {MAIL_FROM,RESEND_API_KEY}=this.env;
     const res=await timeoutFetch("https://api.resend.com/emails",{
       method:"POST",redirect:"error",
@@ -1084,7 +1183,7 @@ export class Office {
       this.run("UPDATE mail_queue SET tries=tries+1,due=? WHERE k=?",Date.now()+300000,k);
       try{
         await this.deliverMail(row.uid,pref.address,"ドットオフィス｜新着のお知らせ",
-          lines.join("\n")+"\n\nオフィスを開く\n"+(this.relay()?.origin||this.env.MAIL_ORIGIN)+"/\n\n通知の変更・停止は「自分の設定」→「メール通知」から行えます。",k,"digest");
+          lines.join("\n")+"\n\nオフィスを開く\n"+(this.relay()?.origin||this.gmailRow()?.origin||this.env.MAIL_ORIGIN)+"/\n\n通知の変更・停止は「自分の設定」→「メール通知」から行えます。",k,"digest");
         this.run("DELETE FROM mail_queue WHERE k=?",k);
         this.run("UPDATE mail_settings SET failed=0 WHERE uid=? AND address=?",row.uid,pref.address);
       }catch{
@@ -1565,6 +1664,11 @@ export class Office {
         if (state && cookies.dotFlow===state) this.run("DELETE FROM oauth_states WHERE state=?", state);
         const a = row && row.exp > now ? JSON.parse(row.body) : null;
         check(a && cookies.dotFlow === state && path === "/callback/" + a.p && a.uid === uid, "認証期限切れ");
+        if(a.p==="office-mail"){
+          await this.gmailFinish(a,sid,origin,url.searchParams.get("code"));
+          headers.set("Content-Type","text/html; charset=utf-8");
+          return new Response('<!doctype html><meta name=viewport content="width=device-width"><title>通知用Gmail</title><p>通知用Gmailを接続しました。メール配信設定からテスト送信できます。</p><a href="/">オフィスに戻る</a>',{headers});
+        }
         const p = a.p, [, endpoint, info] = providers[p];
         check(a.origin===origin && this.enabled.includes(p) && url.searchParams.get("code"),"認証を中止しました。もう一度お試しください");
         const r = await timeoutFetch(endpoint, {
@@ -1771,9 +1875,9 @@ export class Office {
       if(op!=="state")this.touch(uid);
       const role = this.roleOf(uid), manager = role === "master" || role === "admin";
 
-      if(["relayInfo","relayPair","relayRemove","relayTest"].includes(op)){
+      if(["relayInfo","relayPair","relayRemove","relayTest","gmailStart","gmailStop","gmailTest"].includes(op)){
         check(role==="master");
-        return json(await this.relaySettings(uid,sid,b,origin));
+        return json(await this.relaySettings(uid,sid,b,origin,headers));
       }
       if(["mailSettings","mailSave","mailConfirm","mailOff","mailPause"].includes(op))return json(await this.mailSettings(uid,sid,b));
       if(op==="devices")return json(this.devicePanel(uid,sid,b));

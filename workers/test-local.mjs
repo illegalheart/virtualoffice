@@ -1031,6 +1031,38 @@ eq("forged gate cookie 401", res.status, 401);
   session=member;
   await call("mailOff");
   eq("stop cancels dispatch",lab.one("SELECT count(*) n FROM mail_dispatch").n,0);
+  const confirm="Strong-test-1234";
+  eq("member cannot start Gmail",await call("gmailStart",{confirm}),400);
+  session=owner;
+  await call("relayRemove",{confirm});
+  Object.assign(lab.env,{OAUTH_MAIL_ID:"mail-only",OAUTH_MAIL_SECRET:"mail-secret",OAUTH_MAIL_FROM:"notify@example.org"});
+  let email="other@example.org",mime="";
+  globalThis.fetch=async (url,o)=>{
+    if(url==="https://oauth2.googleapis.com/token")return Response.json({access_token:"access",refresh_token:"saved-refresh",scope:"openid email https://www.googleapis.com/auth/gmail.send"});
+    if(url==="https://openidconnect.googleapis.com/v1/userinfo")return Response.json({email,email_verified:true});
+    if(url==="https://gmail.googleapis.com/gmail/v1/users/me/messages/send"){
+      mime=Buffer.from(JSON.parse(o.body).raw,"base64url").toString();
+      return Response.json({id:"ok"});
+    }
+    throw Error("Unexpected call");
+  };
+  async function startMail(){
+    const q=new URL((await call("gmailStart",{confirm})).url).searchParams;
+    eq("dedicated client",q.get("client_id"),"mail-only");
+    eq("send only",q.get("scope"),"openid email https://www.googleapis.com/auth/gmail.send");
+    const state=q.get("state");
+    return ()=>lab.fetch(new Request(q.get("redirect_uri")+"?code=test&state="+state,{headers:{Cookie:owner+"; dotFlow="+state}}));
+  }
+  eq("reject different account",(await (await startMail())()).status,400);
+  email=lab.env.OAUTH_MAIL_FROM;
+  const finish=await startMail();
+  eq("Gmail connect",(await finish()).status,200);
+  eq("no OAuth replay",(await finish()).status,400);
+  eq("encrypted refresh",lab.gmailRow().cipher.includes("saved-refresh"),false);
+  eq("Gmail accepted",(await call("gmailTest",{confirm,to:"other@example.org"})).gmail.sent,1);
+  eq("master only",mime.includes("To: one@example.org")&&!mime.includes("other@example.org"),true);
+  eq("Gmail disconnect",(await call("gmailStop",{confirm})).gmail,null);
+  eq("delivery off",lab.mailReady(),false);
  }finally{globalThis.fetch=old}
 }
 console.log(`\n${pass} passed, ${fail} failed`);
