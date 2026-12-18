@@ -8,7 +8,8 @@ function whereabouts(x){
  return (visible(x)&&roomTitle(spotKey(x)))||groups[x.g]+' ・ 席 '+(x.seat+1)+(visible(x)?'':'（登録席）')
 }
 function collabButtons(id){
- return '<div class="together"><button onclick="inviteForm('+id+')">🚶 一緒に移動</button><button onclick="noteForm('+id+')">📌 付箋を残す</button></div>'
+ const visit=person(id)?.deskPublished&&!person(id)?.suspended?opBtn('🪴 デスクを見る','openDesktop('+id+')'):''
+ return visit+'<div class="together"><button onclick="inviteForm('+id+')">🚶 一緒に移動</button><button onclick="noteForm('+id+')">📌 付箋を残す</button></div>'
 }
 function colleague(id){return esc(person(id)?.name||'退職者')}
 function inviteForm(id,key=''){
@@ -60,6 +61,11 @@ function openOffers(){
 }
 let previousCollab,offerTimer
 function refreshCollab(){
+ const visiting=$('desktopStudio')?.dataset.visiting
+ if(box.open&&visiting!==undefined){
+  const owner=person(+visiting)
+  if(!owner?.deskPublished||owner.deleted||owner.suspended){box.close();toast('デスクの公開が終了しました')}
+ }
  const activeRoom=box.querySelector('[data-room]')?.dataset.room
  if(box.open&&activeRoom&&activeRoom!==areaKey())box.close()
  if(!$('deptBtn'))$('tools').insertAdjacentHTML('beforeend','<button id=deptBtn onclick="teamUI()">部署管理</button>')

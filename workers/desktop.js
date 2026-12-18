@@ -1,5 +1,7 @@
-async function openDesktop(){
- const saved=await api('desktop')
+async function openDesktop(target=uid){
+ const viewing=target!==uid
+ const saved=viewing?await api('viewDesktop',{target}):await api('desktop')
+ if(viewing&&!person(target)?.deskPublished)return
  const {names,groups:categories,woods,images}=tabletopArt
  const icons=images()
  const sample=(kind,x,y,size=1)=>({kind,x,y,size})
@@ -9,7 +11,9 @@ async function openDesktop(){
   sample(22,4900,8080,2),sample(4,7610,8150)]}
  let rev=saved.rev,original=JSON.stringify(layout),selection=-1,drag=null,category=0,busy=false
  const history=[],W=336,H=144
- modal('マイデスク',`<section id="desktopStudio">
+ const share=saved.shared===true
+ modal(viewing?colleague(target)+' さんのデスク':'マイデスク',`<section id="desktopStudio">
+  <label class="deskShare"><input type="checkbox" id="shareLayout" ${share?'checked':''}> 保存した配置を社員に公開する</label>
   <div class="woodBar"><span>天板</span>${woods.map(([name,col],i)=>`<button data-wood="${i}" title="${name}"><i style="background:${col}"></i>${name}</button>`).join('')}</div>
   <canvas width="${W}" height="${H}" id="worktop" tabindex="0" aria-label="天板。小物をドラッグ、または選択して矢印キーで移動"></canvas>
   <div class="objectBar">
@@ -72,6 +76,18 @@ async function openDesktop(){
    }
   }
  }
+ if(viewing){
+  studio.dataset.visiting=target
+  canvas.removeAttribute('tabindex')
+  canvas.setAttribute('aria-label','公開中のデスク')
+  const label=document.createElement('small')
+  label.textContent='閲覧専用 ・ 小物 '+layout.items.length+'個'
+  studio.replaceChildren(canvas,label)
+  draw()
+  return
+ }
+ const changed=()=>JSON.stringify(layout)!==original||$('shareLayout').checked!==saved.shared
+ $('shareLayout').onchange=refresh
  function refresh(){
   draw()
   list.replaceChildren(new Option('配置済み '+layout.items.length+'/40',-1))
@@ -86,7 +102,7 @@ async function openDesktop(){
   $('removePiece').disabled=!p
   $('clearPieces').disabled=!layout.items.length
   $('undoPiece').disabled=!history.length
-  const dirty=JSON.stringify(layout)!==original
+  const dirty=changed()
   $('layoutStatus').textContent=busy?'保存中…':dirty?'未保存':rev?'保存済み':'配置例'
   $('saveLayout').disabled=busy||(!dirty&&rev>0)
  }
@@ -185,12 +201,12 @@ async function openDesktop(){
  $('saveLayout').onclick=async()=>{
   busy=true;studio.inert=true;refresh()
   try{
-   const v=await api('saveDesktop',{layout,rev})
-   rev=v.rev;original=JSON.stringify(v.layout);selection=-1
+   const v=await api('saveDesktop',{layout,rev,shared:$('shareLayout').checked})
+   saved.shared=v.shared;rev=v.rev;original=JSON.stringify(v.layout);selection=-1
   }catch(e){alert(e.message)}
   finally{busy=false;studio.inert=false;if(studio.isConnected)refresh()}
  }
- function canClose(){return !busy&&(JSON.stringify(layout)===original||confirm('未保存の変更を破棄しますか？'))}
+ function canClose(){return !busy&&(!changed()||confirm('未保存の変更を破棄しますか？'))}
  box.querySelector('.x').onclick=()=>{if(canClose())box.close()}
  box.oncancel=e=>{if(studio.isConnected&&!canClose())e.preventDefault()}
  box.addEventListener('close',()=>{box.oncancel=null},{once:true})

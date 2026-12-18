@@ -40,3 +40,7 @@ dialog:has(#desktopStudio){width:880px;padding:20px;max-height:95dvh}
  #desktopStudio :is(button,select){padding:6px 9px}
  #deskShelf canvas{width:min(74px,100%)}
 }
+
+#desktopStudio .deskShare{display:flex;align-items:center;gap:6px;font-size:13px;margin:0;color:#394877}
+.deskShare input{width:17px;height:17px;margin:0;accent-color:#4448c2}
+#desktopStudio[data-visiting] #worktop{cursor:default;touch-action:auto}

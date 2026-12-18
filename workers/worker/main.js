@@ -924,9 +924,18 @@ export class Office {
   }
   desktop(uid,b){
     // Positions are fractions of the free span after subtracting the sprite size.
+    const owner=this.data.people[uid];
+    if(b.op==="viewDesktop"){
+      const id=num(b.target,this.data.people.length),target=this.data.people[id];
+      check(target.deskPublished===true&&!target.deleted&&!target.suspended,"このデスクは非公開です");
+      const row=this.one("SELECT layout FROM desktops WHERE uid=?",id);
+      check(row,"デスクは未設定です");
+      return {layout:JSON.parse(row.layout)};
+    }
+    check(b.target===undefined||b.target===uid,"本人だけが編集できます");
     const current=this.one("SELECT rev,layout FROM desktops WHERE uid=?",uid);
     const rev=current?.rev??0;
-    if(b.op==="desktop")return {rev,layout:current?JSON.parse(current.layout):null};
+    if(b.op==="desktop")return {rev,shared:owner.deskPublished===true,layout:current?JSON.parse(current.layout):null};
     check(b.rev===rev,"別の画面で保存されました。開き直して最新の配置を確認してください");
     this.throttle("desktop"+uid,30,60000);
     const {wood,items}=b.layout;
@@ -935,7 +944,13 @@ export class Office {
       kind:num(kind,24),x:num(x,10001),y:num(y,10001),size:num(size,3)
     }))};
     this.run("INSERT OR REPLACE INTO desktops VALUES(?,?,?)",uid,rev+1,JSON.stringify(layout));
-    return {rev:rev+1,layout};
+    const shared=b.shared===true;
+    if(shared!==(owner.deskPublished===true)){
+      owner.deskPublished=shared;
+      this.persist();
+      this.broadcast();
+    }
+    return {rev:rev+1,shared,layout};
   }
   collaborationState(uid){
     const locks={};
@@ -1507,7 +1522,7 @@ export class Office {
           "選択した席は使用中です。別の席を選んでください");
         x.seat = seat; data.rev = (data.rev || 0) + 1; this.persist();
       }
-      if(op==="desktop"||op==="saveDesktop")return json(this.desktop(uid,b));
+      if(op==="desktop"||op==="viewDesktop"||op==="saveDesktop")return json(this.desktop(uid,b));
       if(op==="sentPins")return json(this.all("SELECT id,dst,shade,priority,reply,seen,at FROM pin_details WHERE src=? ORDER BY id DESC LIMIT 100",uid));
       if(op==="collaborate"){
         const audience=this.collaborate(uid,b);
