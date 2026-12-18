@@ -914,6 +914,30 @@ eq("forged gate cookie 401", res.status, 401);
    await policy("",["github"]);
    eq("disabled during redirect",(await flow()).status,400);
    eq("disabled on server",await start("github"),400);
+   const rows=[{name:"初回社員",email:"staff@example.com",group:lab.data.names[0]}];
+   const imported=await (await call("csv",{rows,rev:lab.data.rev||0,apply:true},master)).json();
+   const claim={email:rows[0].email,password:confirm,code:imported.created[0].code};
+   const count=lab.data.people.length,seat=lab.data.people.at(-1).seat;
+   eq("CSV needs OAuth",(await call("activateStaff",claim)).status,400);
+   subject="staff";
+   const attempt=async()=>getCookie(await (await start("google"))(),"dotJoin");
+   const mismatch=await attempt();
+   eq("CSV wrong Google address",(await call("activateStaff",claim,mismatch)).status,400);
+   globalThis.fetch=async(u,opts)=>opts.method==="POST"?Response.json({access_token:"mock"}):
+     Response.json({sub:subject,email:claim.email,email_verified:true});
+   const flowCookie=await attempt();
+   eq("CSV invalid code",(await call("activateStaff",{...claim,code:"wrong"},flowCookie)).status,400);
+   lab.rates.delete("signin-edit:0"); // a new administrative rate-limit window
+   eq("CSV disable confirmed",(await policy("",["google"])).status,200);
+   eq("CSV provider disabled",(await call("activateStaff",claim,flowCookie)).status,400);
+   await policy("");
+   const activated=await call("activateStaff",claim,flowCookie);
+   eq("CSV activation",activated.status,200);
+   eq("CSV single use",(await call("activateStaff",claim,flowCookie)).status,400);
+   eq("CSV code consumed",(await call("resetPassword",claim)).status,400);
+   eq("CSV keeps seat and count",[lab.data.people.length,lab.data.people.at(-1).seat],[count,seat]);
+   const next=getCookie(await (await start("google"))(),"dotSession");
+   eq("CSV returning login",(await (await call("init",{},next)).json()).uid,count-1);
  }finally{globalThis.fetch=prev}
 }
 

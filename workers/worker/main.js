@@ -324,7 +324,7 @@ export class Office {
     this.ctx.storage.transactionSync(()=>{
       for(const p of created){
         this.run("INSERT INTO auth VALUES(?,?,?,?)",p.id,p.email,token(),token());
-        this.run("INSERT INTO recovery VALUES(?,?,?,?)",p.id,uid,p.hash,exp);
+        this.run("INSERT INTO recovery VALUES(?,?,?,?)",p.id,uid,"csv:"+p.hash,exp);
       }
       this.run("UPDATE state SET body=? WHERE id=1",JSON.stringify(next));
       this.record(uid,"CSV登録 "+created.length+"名 / 更新 "+updated.length+"名 ・ "+[...created,...updated].map(p=>p.name).join("、"));
@@ -505,7 +505,7 @@ export class Office {
     this.record(actor,"アカウント "+({reset:"パスワード再設定",rescue:"復旧コード発行",issue:"再設定コード発行",end:"全端末ログアウト",suspend:"利用停止",resume:"利用再開"}[action]||action)+" ・ "+this.data.people[target]?.name);
     this.run("INSERT INTO account_log(actor,target,action,at) VALUES(?,?,?,?)",actor,target,action,Date.now());
   }
-  async resetPassword(b, ip) {
+  async resetPassword(b, ip, activation=null) {
     this.throttle("reset:"+ip, 8, 900000);
     const email=str(b.email,160).toLowerCase(), password=str(b.password,150);
     check(password.length>=10,"パスワードは10文字以上です");
@@ -513,17 +513,34 @@ export class Office {
     const codeHash=await sha256hex(str(b.code,80));
     const read=()=>this.one("SELECT r.* FROM recovery r JOIN auth a ON a.id=r.uid WHERE a.email=? AND r.exp>?",email,Date.now());
     const rec=read();
-    check(rec && timingSafeEqual(rec.hash,codeHash),invalid);
+    // Only fresh CSV activation codes may bind an identity. Ordinary recovery stays separate.
+    const matches=row=>row&&(timingSafeEqual(row.hash,"csv:"+codeHash)||(!activation&&timingSafeEqual(row.hash,codeHash)));
+    check(matches(rec),invalid);
     const salt=token(),hash=await hashPw(password,salt);
     this.ctx.storage.transactionSync(()=>{
       const current=read();
-      check(current && timingSafeEqual(current.hash,codeHash),invalid);
+      check(matches(current)&&current.uid===rec.uid,invalid);
+      if(activation){
+        const j=activation.pending(),person=this.data.people[rec.uid],domain=this.loginPolicy().domain;
+        check(j&&this.signins().includes(j.p),"認証期限が切れています。ログインからやり直してください");
+        check(person&&!person.deleted&&!person.suspended&&this.roleOf(rec.uid)==="member",invalid);
+        if(isG(j.p)||domain){
+          check(j.verified&&j.email.toLowerCase()===email&&(!domain||email.endsWith("@"+domain)),
+            "社員登録と同じ会社のGoogleアカウントで認証してください");
+        }
+        check(!this.one("SELECT id FROM login_ids WHERE id=? OR (provider=? AND sub=?)",rec.uid,j.p,j.sub),
+          "連携済みです。ログイン方法を確認してください");
+        this.run("INSERT INTO login_ids VALUES(?,?,?)",rec.uid,j.p,j.sub);
+        this.run("DELETE FROM login_pending WHERE k=?",activation.key);
+        this.record(rec.uid,"CSV初回ログイン ・ "+j.p);
+      }
       this.run("UPDATE auth SET hash=?,salt=? WHERE id=?",hash,salt,rec.uid);
       this.run("DELETE FROM recovery WHERE uid=?",rec.uid);
       this.run("DELETE FROM sessions WHERE uid=?",rec.uid);
       this.audit(rec.actor,rec.uid,"reset");
     });
     this.revoke(rec.uid);
+    if(activation)activation.login(rec.uid);
     this.broadcast();
     return {ok:true};
   }
@@ -1791,6 +1808,11 @@ export class Office {
         return json(await this.loginSettings(b,uid,sid));
       }
 
+      if(op==="activateStaff"){
+        check(!x&&pending(),"外部アカウントで再度ログインしてください");
+        return json(await this.resetPassword(b,request.headers.get("cf-connecting-ip")||"unknown",
+          {pending,key:cookies.dotJoin,login}));
+      }
       if (op === "resetPassword") return json(await this.resetPassword(b,request.headers.get("cf-connecting-ip")||"unknown"));
       if (op === "oauth") {
         const p = b.provider;

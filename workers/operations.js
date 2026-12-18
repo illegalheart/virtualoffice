@@ -102,7 +102,7 @@ function parseStaff(text){
  return rows.map(([name,email,group])=>({name,email,group}))
 }
 function csvUI(){
- opPage('社員CSV一括登録','<small>UTF-8・100名まで。メール一致で一般社員の氏名と部署を更新します。新規社員は空席に割り当てます。</small>'+
+ opPage('社員CSV一括登録','<small>UTF-8・100名まで。メール一致で一般社員の氏名と部署を更新します。新規社員は空席に割り当てます。登録後に発行する初期コードで外部ログインを連携できます。Googleを使う方は認証に使うアドレスを登録してください。</small>'+
  opBtn('ひな形をダウンロード',"exportFile('staff.csv','\\uFEFF氏名,メールアドレス,部署\\r\\n')")+
  '<input type=file accept=".csv" id=staffFile>'+opBtn('内容を確認','previewStaff()',true))
 }
@@ -113,7 +113,7 @@ async function previewStaff(){
  opPage('登録内容の確認','新規 '+v.created.length+' 名 ・ 更新 '+v.updated.length+' 名'+opEntries([...v.created,...v.updated],p=>'<article>'+esc(p.from?p.from+' → ':'新規 ・ ')+esc(p.name+' / '+p.group)+'<small>'+esc(p.email)+'</small></article>')+'<button id=staffApply class=primary>この内容で反映</button>','csvUI()')
  $('staffApply').onclick=e=>opRun(async()=>{
   const out=await api('csv',{rows,rev,apply:true})
-  opPage('登録完了','<p>更新 '+out.updated.length+' 名 ・ 新規 '+out.created.length+' 名</p>'+(out.created.length?'<p class=warn>コードの再表示はできません。本人に個別に渡し、24時間以内にログイン画面のパスワード再設定から登録してください。</p>'+opEntries(out.created,p=>'<article>'+esc(p.name+' ・ '+p.email)+opSecret(p.code)+'</article>'):''))
+  opPage('登録完了','<p>更新 '+out.updated.length+' 名 ・ 新規 '+out.created.length+' 名</p>'+(out.created.length?'<p class=warn>初期コードは24時間有効・1回限りです。再表示できないため本人に個別に渡してください。外部ログイン後に「社員用の初期コードで連携する」を選択します。パスワードのみで開始する場合はパスワード再設定を使います。</p>'+opEntries(out.created,p=>'<article>'+esc(p.name+' ・ '+p.email)+opSecret(p.code)+'</article>'):''))
  },e.currentTarget)
 }
 function vaultUI(){

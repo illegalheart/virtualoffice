@@ -13,7 +13,39 @@ function mountSignins(reg){
  if(j){
   $('email').value=j.email
   $('nameInput').value=j.name
-  form.insertAdjacentHTML('beforebegin','<div class=quote>'+loginLabels[j.provider]+' で認証しました。新規の方は10分以内に招待コードと予備のパスワードを登録してください。既存の方はログインに戻り、自分の設定から追加してください。</div>')
+  const google=['google','gmail'].includes(j.provider)
+  const panel=document.createElement('section')
+  panel.innerHTML=`<div class=quote>${esc(loginLabels[j.provider])} で認証しました。10分以内に手続きしてください。</div>
+   <button type=button class=wide id=staffSwitch>社員用の初期コードで連携する</button>
+   <form id=staffLink style="display:none">
+    <small>管理者が登録した社員情報と今回のログインを紐付けます。氏名・部署・席はそのままです。</small>
+    <label>登録メールアドレス<input type=email required autocomplete=username maxlength=160 ${google?'readonly':''}></label>
+    <label>社員用の初期コード<input required maxlength=80 autocomplete=one-time-code></label>
+    <label>予備のパスワード<input type=password autocomplete=new-password required minlength=10 maxlength=150 placeholder="10文字以上"></label>
+    <p role=alert style="color:#ad263d"></p>
+    <button class="primary wide">連携して入室</button>
+   </form><small>すでにパスワードを設定済みの方は、ログイン後に「自分の設定」から追加してください。</small>`
+  form.before(panel)
+  const link=$('staffLink'),toggle=$('staffSwitch'),title=form.closest('article').querySelector('h2')
+  const [email,code,password]=link.querySelectorAll('input')
+  email.value=j.email
+  toggle.onclick=()=>{
+   const activate=link.style.display==='none'
+   form.style.display=activate?'none':''
+   link.style.display=activate?'':'none'
+   title.textContent=activate?'登録済みの社員として参加':'招待で参加'
+   toggle.textContent=activate?'通常の招待コードで参加する':'社員用の初期コードで連携する'
+   if(activate)(google?code:email).focus()
+  }
+  link.onsubmit=async e=>{
+   e.preventDefault()
+   const button=link.querySelector('button')
+   button.disabled=true
+   try{
+    await api('activateStaff',{email:email.value,code:code.value,password:password.value})
+    location.replace('/')
+   }catch(err){link.querySelector('[role=alert]').textContent=err.message;button.disabled=false}
+  }
   return
  }
  const panel=document.createElement('div')
@@ -27,7 +59,7 @@ function mountSignins(reg){
   panel.append(btn)
  }
  if(panel.childElementCount){
-  panel.insertAdjacentHTML('beforeend','<small>'+(reg?'認証後に招待コードが必要です。':'初回はパスワードでログインし、自分の設定から追加できます。')+'</small>')
+  panel.insertAdjacentHTML('beforeend','<small>'+(reg?'認証後に招待コードが必要です。':'社員用の初期コードがある方は外部ログイン後に「社員用の初期コードで連携する」を選択してください。')+'</small>')
   form.before(panel)
  }
 }
