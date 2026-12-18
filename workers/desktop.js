@@ -4,7 +4,7 @@ async function openDesktop(){
  const icons=images()
  const sample=(kind,x,y,size=1)=>({kind,x,y,size})
  let layout=saved.layout??{wood:0,items:[
-  sample(0,750,2400,2),sample(12,2590,2800),sample(20,5010,1050,2),
+  sample(0,750,2400,2),sample(13,2590,2800),sample(20,5010,1050,2),
   sample(19,7300,2500),sample(8,8870,3300,1),sample(16,1290,8150),
   sample(22,4900,8080,2),sample(4,7610,8150)]}
  let rev=saved.rev,original=JSON.stringify(layout),selection=-1,drag=null,category=0,busy=false
@@ -148,7 +148,7 @@ async function openDesktop(){
   return {x:(e.clientX-rect.left)*W/rect.width,y:(e.clientY-rect.top)*H/rect.height}
  }
  canvas.onpointerdown=e=>{
-  if(drag||e.button!==0||!e.isPrimary)return
+  if(drag||e.button!==0||!e.isPrimary||busy)return
   const {x,y}=point(e)
   const hit=layout.items.findLastIndex(p=>{
    const b=bounds(p)
@@ -183,13 +183,12 @@ async function openDesktop(){
   place(x+delta[0]*step,y+delta[1]*step);refresh()
  }
  $('saveLayout').onclick=async()=>{
-  busy=true;refresh()
+  busy=true;studio.inert=true;refresh()
   try{
    const v=await api('saveDesktop',{layout,rev})
    rev=v.rev;original=JSON.stringify(v.layout);selection=-1
-   if(studio.isConnected)toast('デスクの配置を保存しました')
   }catch(e){alert(e.message)}
-  finally{busy=false;if(studio.isConnected)refresh()}
+  finally{busy=false;studio.inert=false;if(studio.isConnected)refresh()}
  }
  function canClose(){return !busy&&(JSON.stringify(layout)===original||confirm('未保存の変更を破棄しますか？'))}
  box.querySelector('.x').onclick=()=>{if(canClose())box.close()}
