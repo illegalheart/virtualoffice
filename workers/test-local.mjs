@@ -439,6 +439,48 @@ office.webSocketClose(memberWS.ws);
 eq("socket removed after close", sockets.filter((w) => !w.closed).length, 1);
 cookie = masterCookie2;
 
+{
+  const run=(action,params={})=>api("collaborate",{action,...params});
+  const profile=async (id,spot="",mode=1)=>api("profile",{value:{...(await api("state")).body.people[id],spot,mode}});
+  const room="g0:m0";
+  await profile(0);
+  cookie=memberCookie;
+  await profile(1);
+  cookie=masterCookie2;
+  eq("sender cannot read recipient notes",(await run("pin",{to:1,text:"secret"})).body.pins,[]);
+  cookie=memberCookie;
+  const pin=(await api("state")).body.pins[0];
+  eq("note delivered",pin.body,"secret");
+  cookie=masterCookie2;
+  await run("removePin",{id:pin.id});
+  cookie=memberCookie;
+  eq("sender cannot erase",(await api("state")).body.pins.length,1);
+  eq("recipient can erase",(await run("removePin",{id:pin.id})).body.pins,[]);
+  cookie=masterCookie2;
+  const offer=(await run("invite",{to:1,room})).body.offers[0];
+  eq("cannot accept for peer",(await run("accept",{id:offer.id})).status,400);
+  eq("lock revokes earlier invites",(await run("lock",{room})).body.offers,[]);
+  cookie=memberCookie;
+  eq("no forced move",(await api("state")).body.people[1].spot,"");
+  eq("blocked direct profile entry",(await profile(1,room,2)).status,400);
+  eq("blocked stale invite",(await run("accept",{id:offer.id})).status,400);
+  const req=(await run("knock",{room})).body.offers[0];
+  eq("cannot self approve",(await run("approve",{id:req.id})).status,400);
+  cookie=masterCookie2;
+  const approved=(await run("approve",{id:req.id})).body.offers[0];
+  cookie=memberCookie;
+  eq("accept enters room",(await run("accept",{id:approved.id})).body.locks[room].inside,true);
+  await profile(1);
+  eq("exit expires access",(await profile(1,room,2)).status,400);
+  cookie=masterCookie2;
+  eq("unlock on owner exit",(await profile(0)).body.locks,{});
+  const id=(await run("invite",{to:1,room:"s:cafeteria"})).body.offers[0].id;
+  office.data.offers[0].exp=Date.now()-1;
+  cookie=memberCookie;
+  eq("expired invitation fails",(await run("accept",{id})).status,400);
+  cookie=masterCookie2;
+  await profile(0);
+}
 // 大型オフィスと場所 (spot)
 cookie = masterCookie2;
 r = await api("state");

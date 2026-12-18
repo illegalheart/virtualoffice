@@ -1,0 +1,10 @@
+.together{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.together button{flex:1 0 auto}
+#tools .hasItems{color:#a62d19;background:#fff2db;border-color:#f3bd69}
+.travelCard,.stickyPaper{border:1px solid #d4e1f7;background:#f4f8ff;border-radius:12px;padding:14px;margin:10px 0;overflow-wrap:anywhere}
+.stickyPaper{background:#fff7c3;border-color:#efd370;border-radius:3px 3px 18px 3px}
+.stickyPaper p{white-space:pre-wrap}
+#stage .deskPin{position:absolute;z-index:650;padding:3px 5px;font-size:clamp(10px,1.4cqw,14px);background:#ffed87;border:1px solid #ae6818;border-radius:2px 2px 8px;transform:translate(-50%,-65%) rotate(-5deg);box-shadow:0 2px 3px #53340055}
+.located{outline:3px solid #ef6800!important;outline-offset:3px;border-radius:8px}
+@media(prefers-reduced-motion:no-preference){.located{animation:locateGlow .65s ease-in-out 4 alternate}}
+@keyframes locateGlow{to{outline-offset:8px;outline-color:#ffad00}}

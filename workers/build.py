@@ -274,11 +274,26 @@ def build_assets():
     app=app.replace("<small>予定時刻にひとこと", """<button type=button class=removeReturn onclick="document.getElementById(&quot;until&quot;).value=&quot;&quot;">戻り予定を削除</button><small>変更は保存後に反映されます。</small><small>予定時刻にひとこと""")
     app=resource("interiors.js")+"\n"+app
     app=app.replace(":'管理者メニュー'\n $('account').title",":data.transferPending?'管理者メニュー ● 譲渡申請':'管理者メニュー'\n $('account').title")
+    app=app.replace(" unmountSpace()\n const previous=mapViewpoint()", " unmountSpace()\n refreshCollab()\n const previous=mapViewpoint()")
+    app=app.replace("個別チャット・伝言</button>", "個別チャット・伝言</button>'+collabButtons(pick)+'")
+    start=app.index("+(joined?",app.index("function openSpot(sp){"))
+    end=app.index("\n}",start)
+    app=app[:start]+"+areaControls(sp,joined))"+app[end:]
+    app=app.replace("  let zc=z.kind","  if(data.locks?.['g'+g+':'+z.id])z.label='🔒 '+z.label\n  let zc=z.kind")
+    desk=app.index("  html+=",app.index("let [u,v]=seatPos(x.seat)"))
+    end=app.index("  if(!visible(x))continue",desk)
+    app=app[:desk]+app[desk:end].replace("class=desk", "id=desk'+x.id+' class=desk")+"""
+  if(x.id===uid&&data.pins?.length)html+='<button class=deskPin aria-label="デスクの付箋" onclick="openPins()" style="left:'+(u+3)+'%;top:'+v+'%">📌'+data.pins.length+'</button>'
+"""+app[end:]
+    app=app.replace("groups[x.g]+' ・ '+esc(x.place)", "esc(whereabouts(x))+' ・ '+esc(x.place)")
+    app=app.replace("[x.name,x.nick].some", "[x.name,x.nick,whereabouts(x)].some").replace("名前を入力", "名前・部署・場所を入力")
+    app=app.replace("function spotKey(x){","function spotKey(x){if(x.lockedOut)return '';").replace("function spotOf(x){","function spotOf(x){if(x.lockedOut)return '';")
+    app=resource("collaboration.js")+"\n"+app
     app=resource("notifications.js")+"\n"+app
     return {
         "index.html": open(os.path.join(TEAM, "index.html"), encoding="utf-8").read(),
         "app.js": app,
-        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css"),
+        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css"),
     }
 
 

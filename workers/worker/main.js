@@ -127,6 +127,8 @@ export class Office {
       `CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY,body TEXT);`,
       `CREATE TABLE IF NOT EXISTS auth(id INTEGER PRIMARY KEY,email TEXT UNIQUE,salt TEXT,hash TEXT);`,
       `CREATE TABLE IF NOT EXISTS links(id INTEGER,provider TEXT,sub TEXT,UNIQUE(provider,sub),UNIQUE(id,provider));`,
+      `CREATE TABLE IF NOT EXISTS desk_notes(id INTEGER PRIMARY KEY AUTOINCREMENT,src INTEGER,dst INTEGER,body TEXT,at INTEGER);`,
+      `CREATE INDEX IF NOT EXISTS notes_recipient ON desk_notes(dst,id);`,
       `CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,src INTEGER,dst INTEGER,kind TEXT,body TEXT,t INTEGER,edited INTEGER DEFAULT 0,deleted INTEGER DEFAULT 0);`,
       `CREATE INDEX IF NOT EXISTS inbox ON messages(dst,id);`,
       `CREATE TABLE IF NOT EXISTS office_roles(
@@ -175,6 +177,7 @@ export class Office {
 
   revoke(id) {
     this.invalidateTransfer(id);
+    if(this.cleanRooms())this.persist();
     this.dropMeeting(id);
     this.run("DELETE FROM sessions WHERE uid=?", id);
     this.run("DELETE FROM invites WHERE issuer=?", id);
@@ -416,6 +419,7 @@ export class Office {
     const online = new Set(sockets.map(ws => ws.deserializeAttachment()?.uid));
     const today = day();
     return this.data.people.map(y => ({
+      lockedOut: !!this.data.roomLocks?.["g"+y.g+":m0"] && !y.spot && !this.data.roomLocks["g"+y.g+":m0"].inside.includes(y.id),
       id: y.id, mode: y.suspended ? 8 : y.idleOut ? 4 : y.day === today ? y.mode : -1,
       auto: online.has(y.id) || now - this.seen.get(y.id) < 15000 ? this.sources.get(y.id)?.auto ?? 0 : 8,
       until: y.until && y.until > now ? y.until : 0
@@ -439,6 +443,7 @@ export class Office {
     const groupMessages = this.recent("group:"+me.g, "SELECT id,src,body,t,edited,deleted FROM group_chat WHERE g=? ORDER BY id DESC LIMIT 100", me.g);
     return {
       transferPending: !!transfer && (transfer.sender===uid||transfer.recipient===uid),
+      ...this.collaborationState(uid),
       uid, people, dmReady: this.chatTokens.get(uid)?.exp > now, suggest: me.suggest,
       groupMessages, names: cur.names, themes: cur.themes, sizes: cur.sizes || cur.names.map(() => 1),
       posts: cur.posts.filter((pp) => manager || pp.g < 0 || pp.g === me.g),
@@ -477,7 +482,9 @@ export class Office {
   async alarm() {
     const changed=this.expireIdle(Date.now()) || !!this.one("SELECT id FROM master_transfers WHERE status='pending' AND expires<=?",Date.now());
     this.cleanup(Date.now());
-    this.broadcast(null, !changed);
+    const roomChange=this.cleanRooms();
+    if(roomChange)this.persist();
+    this.broadcast(null, !changed&&!roomChange);
     if (this.ctx.getWebSockets().length)
       await this.ctx.storage.setAlarm(Date.now() + 60000);
   }
@@ -561,12 +568,133 @@ export class Office {
   }
 
 
+  roomExists(key){
+    if(typeof key!=="string")return false;
+    if(key.startsWith("s:"))return Object.hasOwn(spaces,key.slice(2));
+    const m=/^g(0|[1-9]\d*):([mr])(\d)$/.exec(key);
+    return !!m&&+m[1]<this.data.names.length&&+m[3]<(this.capacity(+m[1])===40?(m[2]==="m"?10:4):1);
+  }
+  locationKey(p){
+    if(!p||p.deleted||p.suspended||p.idleOut)return "";
+    if(p.spot?.startsWith("s:"))return p.spot;
+    return this.officeLocation(p,day())||"";
+  }
+  cleanRooms(){
+    const d=this.data, now=Date.now();
+    let changed=false;
+    for(const [key,lock] of Object.entries(d.roomLocks||{})){
+      if(!this.roomExists(key)||this.locationKey(d.people[lock.owner])!==key){
+        delete d.roomLocks[key];changed=true;continue;
+      }
+      const still=lock.inside.filter(id=>this.locationKey(d.people[id])===key);
+      if(still.length!==lock.inside.length){lock.inside=still;changed=true}
+    }
+    const before=d.offers||[];
+    d.offers=before.filter(o=>{
+      const a=d.people[o.src],b=d.people[o.dst],lock=d.roomLocks?.[o.room];
+      if(o.exp<=now||!a||!b||a.deleted||b.deleted||a.suspended||b.suspended||!this.roomExists(o.room))return false;
+      if(o.request)return lock?.owner===o.dst&&!lock.inside.includes(o.src);
+      return this.locationKey(a)===o.room&&(!lock||lock.owner===o.src);
+    });
+    return changed||before.length!==d.offers.length;
+  }
+  collaborationState(uid){
+    const locks={};
+    for(const [key,l] of Object.entries(this.data.roomLocks||{}))locks[key]={owner:l.owner,inside:l.inside.includes(uid)};
+    return {locks,offers:(this.data.offers||[]).filter(o=>(o.src===uid||o.dst===uid)&&o.exp>Date.now()),
+      pins:this.all("SELECT id,src,body,at FROM desk_notes WHERE dst=? ORDER BY id DESC",uid)};
+  }
+  collaborate(uid,b){
+    const d=this.data,x=d.people[uid],action=b.action,now=Date.now();
+    this.throttle("collab"+uid,25,60000);
+    const peer=id=>{
+      const y=d.people[num(id,d.people.length)];
+      check(id!==uid&&!y.deleted&&!y.suspended,"相手を確認してください");
+      return y;
+    };
+    if(action==="pin"){
+      const y=peer(b.to),text=str(b.text,200);
+      check(text,"付箋の内容を入力してください");
+      this.throttle("pin"+uid,12,60000);
+      check(this.one("SELECT count(*) AS n FROM desk_notes WHERE dst=?",y.id).n<50,"相手の付箋がいっぱいです");
+      this.run("INSERT INTO desk_notes(src,dst,body,at) VALUES(?,?,?,?)",uid,y.id,text,now);
+      return id=>id===y.id;
+    }
+    if(action==="removePin"){
+      this.run("DELETE FROM desk_notes WHERE id=? AND dst=?",num(b.id,Number.MAX_SAFE_INTEGER),uid);
+      return id=>id===uid;
+    }
+    d.roomLocks??={};
+    this.cleanRooms();
+    const offer=d.offers.find(o=>o.id===b.id);
+    const room=offer?.room??b.room;
+    check(this.roomExists(room),"場所またはお誘いの有効期限を確認してください");
+    const lock=d.roomLocks[room];
+    const send=(src,dst,request=false)=>{
+      d.offers=d.offers.filter(o=>!(o.src===src&&o.dst===dst&&o.request===request));
+      d.offers.push({id:token(),src,dst,request,room,exp:now+600000});
+    };
+    if(action==="lock"){
+      check(!lock&&room.includes(":m")&&this.locationKey(x)===room,"会議室に入ってから施錠してください");
+      const inside=d.people.filter(p=>this.locationKey(p)===room).map(p=>p.id);
+      d.roomLocks[room]={owner:uid,inside};
+      d.offers=d.offers.filter(o=>o.room!==room);
+    }else if(action==="unlock"){
+      check(lock&&(lock.owner===uid||["admin","master"].includes(this.roleOf(uid))),"施錠者または管理者のみ解除できます");
+      delete d.roomLocks[room];
+    }else if(action==="invite"){
+      const y=peer(b.to);
+      check(!lock||lock.owner===uid,"施錠した人だけが招待できます");
+      check(this.locationKey(y)!==room,"相手はすでにこの場所にいます");
+      this.moveToArea(x,room);
+      send(uid,y.id);
+    }else if(action==="knock"){
+      check(lock&&!lock.inside.includes(uid),"施錠状態が変わりました");
+      send(uid,lock.owner,true);
+    }else{
+      check(offer,"お誘いは終了しました");
+      if(action==="cancel")check(offer.src===uid);
+      else{
+        check(offer.dst===uid);
+        if(action==="approve"){
+          check(offer.request&&lock?.owner===uid);
+          send(uid,offer.src);
+        }else if(action==="accept"){
+          check(!offer.request&&(!lock||lock.owner===offer.src));
+          if(lock&&!lock.inside.includes(uid))lock.inside.push(uid);
+          this.moveToArea(x,room);
+        }else check(action==="decline");
+      }
+      d.offers=d.offers.filter(o=>o.id!==offer.id);
+    }
+    this.cleanRooms();
+    this.persist();
+    return null;
+  }
+  moveToArea(p,key){
+    if(this.locationKey(p)===key&&p.spot)return;
+    const resting=p.mode===3;
+    this.clearSpace(p.id);
+    Object.assign(p,{spot:key,day:day(),idleOut:false,mode:key.includes(":m")?2:3});
+    this.syncBreak(p,resting);
+  }
+  syncBreak(x,wasResting){
+    const uid=x.id,source=this.sources.get(uid);
+    if(source?.write && wasResting !== (x.mode===3)){
+      source.pending=(source.pending||Promise.resolve()).then(()=>this.updateBreak(uid,source));
+      this.ctx.waitUntil(source.pending.then(()=>this.broadcast(id=>id===uid)));
+    }
+  }
+
+
   officeLocation(p,today) {
     if(!p||p.idleOut||p.deleted||p.suspended||p.spot?.startsWith("s:"))return null;
     const mode=p.day===today && p.mode>=0?p.mode:(this.sources.get(p.id)?.auto??0);
     if([4,7,8,9].includes(mode))return null;
     const spot=p.spot||(mode===2?"m0":mode===3?"r0":"desk");
-    return spot.startsWith("g")?spot:"g"+p.g+":"+spot;
+    const key=spot.startsWith("g")?spot:"g"+p.g+":"+spot;
+    const lock=this.data.roomLocks?.[key];
+    return lock&&!lock.inside.includes(p.id)?null:key;
   }
   officeSpeech(att,b) {
     const id=att.uid, user=this.data.people[id],today=day();
@@ -885,6 +1013,7 @@ export class Office {
           "マスターと自分は削除できません");
         // ログイン情報・権限・連携・セッション・発行した招待を消す
         this.revoke(target);
+        this.run("DELETE FROM desk_notes WHERE dst=?",target);
         this.run("DELETE FROM auth WHERE id=?", target);
         this.run("DELETE FROM office_roles WHERE uid=?", target);
         this.run("DELETE FROM links WHERE id=?", target);
@@ -895,11 +1024,18 @@ export class Office {
           suggest: undefined, seat: -1 - target,
         });
         data.rev = (data.rev || 0) + 1;
+        this.cleanRooms();
         this.persist();
         this.broadcast();
         return json({ ok: true });
       }
       if (op === "logout") {
+        if(Object.values(data.roomLocks||{}).some(l=>l.inside.includes(uid))||data.offers?.some(o=>o.src===uid)){
+          data.offers=(data.offers||[]).filter(o=>o.src!==uid);
+          x.spot="";x.mode=-1;
+          for(const [key,l] of Object.entries(data.roomLocks))if(l.owner===uid)delete data.roomLocks[key];
+          this.cleanRooms();this.persist();
+        }
         this.dropMeeting(uid);
         this.chatTokens.delete(uid);
         if (sid) this.run("DELETE FROM sessions WHERE sid=?", sid);
@@ -955,6 +1091,11 @@ export class Office {
           "選択した席は使用中です。別の席を選んでください");
         x.seat = seat; data.rev = (data.rev || 0) + 1; this.persist();
       }
+      if(op==="collaborate"){
+        const audience=this.collaborate(uid,b);
+        this.broadcast(audience);
+        return json(this.stateFor(uid));
+      }
       if (op === "quickProfile") {
         const patch={};
         if (Object.hasOwn(b,"note")) patch.note=str(b.note,60);
@@ -973,22 +1114,23 @@ export class Office {
         check([-1, 0, 1, 2, 3, 4, 5, 6, 7].includes(z.mode) && Array.isArray(z.fav) && z.fav.every((i) => data.people[i]));
         const until = Number(z.until || 0);
         check(!until || (until > now && until <= now + 365 * 86400000));
+        const spot=typeof z.spot==="string"&&/^((g(0|[1-9][0-9]*):)?(m[0-9]|r[0-3])|s:(cafeteria|rooftop|server))$/.test(z.spot||"")?z.spot:"";
+        const key=spot.startsWith("s:")||spot.startsWith("g")?spot:"g"+x.g+":"+(spot||(z.mode===2?"m0":"desk"));
+        const lock=data.roomLocks?.[key];
+        check(!lock||lock.inside.includes(uid),"施錠中です。会議室をクリックして入室申請してください");
         Object.assign(x, {
           idleOut:false, allowWatch: z.allowWatch === true, hair: num(z.hair, 24), tint: num(z.tint, 26),
           shirt: num(z.shirt, 26), glasses: num(+z.glasses, 23), beard: num(z.beard ?? 0, 22),
           head: num(z.head ?? 0, 46), hand:num(z.hand??0,25), neck:num(z.neck??0,25), shoes:num(z.shoes??0,25), face: num(z.face ?? 0, 22), skin: num(z.skin ?? 0, 21),
           nick: str(z.nick ?? "", 32), place: str(z.place, 15), pref: str(z.pref, 12),
           mode: z.mode, day: day(), note: str(z.note, 60), until, fav: [...new Set(z.fav)],
-          spot: /^((g[0-9]+:)?(m[0-9]|r[0-3])|s:(cafeteria|rooftop|server))$/.test(z.spot || "") ? z.spot : "",
+          spot,
         });
         if(previousSpot===x.spot&&x.mode!==2)this.dropMeeting(uid);
         if(previousSpot!==x.spot)this.clearSpace(uid);
+        this.cleanRooms();
         this.persist();
-        const source = this.sources.get(uid);
-        if (source?.write && wasResting !== (x.mode===3)) {
-          source.pending = (source.pending || Promise.resolve()).then(() => this.updateBreak(uid, source));
-          this.ctx.waitUntil(source.pending.then(() => this.broadcast(id => id === uid)));
-        }
+        this.syncBreak(x,wasResting);
       }
       if (op === "manage") {
         check(manager, "管理者のみ操作できます");
@@ -1014,8 +1156,9 @@ export class Office {
         this.data = {
           names, themes: themes.map((t,i) => num(t, sizes[i]===4?4:15)), sizes,
           posts: posts.map((v) => ({ title: str(v.title, 60), body: str(v.body, 350), g: v.g === -1 ? -1 : num(v.g, names.length) })),
-          people: users, rev: b.rev + 1,
+          people: users, rev: b.rev + 1, roomLocks:data.roomLocks,offers:data.offers,
         };
+        this.cleanRooms();
         this.persist();
       }
       if (op === "focus") {

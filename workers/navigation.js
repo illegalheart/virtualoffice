@@ -43,15 +43,23 @@ function mountFloor(previous){
 }
 function go(i){
  box.close()
- const x=person(i),key=spotKey(x),dest=/^g(\d+):([mr]\d)$/.exec(key)
+ const x=person(i),key=visible(x)?spotKey(x):"",dest=/^g(\d+):([mr]\d)$/.exec(key)
  const shared=SHARED.findIndex(s=>key==='s:'+s.id)
  g=shared>=0?100+shared:dest?Number(dest[1]):x.g
  pick=i
  render()
  const stage=document.querySelector('#stage.large')
- const target=$('p'+i)
- if(stage&&target)centerFloor(stage,parseFloat(target.style.left)/100,parseFloat(target.style.top)/100)
- if(!target&&dest&&visible(x))openSpot(dest[2])
+ let target=$('p'+i)||(shared>=0&&floorLive?.avatars.get(i)?.el)
+ if(!target&&dest){
+  openSpot(dest[2])
+  target=box.querySelector('canvas[data-id="'+i+'"]')?.closest('button')
+ }
+ if(!target&&!visible(x))target=$('desk'+i)
+ if(!target)return
+ if(stage&&stage.contains(target))centerFloor(stage,parseFloat(target.style.left)/100,parseFloat(target.style.top)/100)
+ target.classList.add('located')
+ target.scrollIntoView({block:'nearest',inline:'nearest'})
+ setTimeout(()=>target.classList.remove('located'),3200)
 }
 
 // Merge only into the last confirmed response, never into an unsaved form.
