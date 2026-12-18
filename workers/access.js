@@ -60,3 +60,45 @@ function accessPanel(){
   finally{form.elements.confirm.value='';btn.disabled=false}
  }
 }
+function transferButton(){
+ const incoming=data.transferPending && me().role==='admin'
+ return '<button id="transferButton" class="wide '+(incoming?'primary':'')+'" onclick="openTransfer()">'+(incoming?'マスター譲渡の申請を確認':data.transferPending?'マスター譲渡（承認待ち）':'マスター権限の譲渡')+'</button>'
+}
+async function openTransfer(){
+ modal('マスター権限の譲渡','<button onclick="admin()">‹ オフィス管理</button><div id="transferPanel">読み込み中…</div>')
+ const panel=$('transferPanel')
+ try{
+  const {pending,history,admins}=await api('transferInfo')
+  if(!panel.isConnected)return
+  const name=id=>esc(person(id)?.name||'削除済み')
+  const date=t=>new Date(t).toLocaleString('ja-JP')
+  const states={pending:'承認待ち',accepted:'譲渡完了',cancelled:'取消',declined:'辞退',expired:'期限切れ',invalid:'無効'}
+  const master=me().role==='master'
+  const password='<label>自分のログインパスワード<input type=password name=confirm required autocomplete=current-password maxlength=150 placeholder="共有パスワードとは異なります"></label>'
+  let fields=''
+  if(pending){
+   fields='<div class=quote>'+name(pending.sender)+' → '+name(pending.recipient)+'<br>承認期限　'+date(pending.expires)+'</div>'
+   fields+=master?'<button data-act=cancel>申請を取り消す</button>':password+'<div class=row><button data-act=decline formnovalidate>辞退する</button><button class=primary data-act=accept>承認してマスターになる</button></div>'
+  }else if(master&&admins.length){
+   fields='<label>譲渡先の管理者<select name=target required><option value="">管理者を選択</option>'+admins.map(a=>'<option value="'+a.id+'">'+name(a.id)+' ／ '+esc(a.email)+'</option>').join('')+'</select></label>'+password+'<button class=primary data-act=request>譲渡を申請する</button>'
+  }else fields=master?'<p>譲渡できる管理者がいません。</p><button type=button onclick="permissions()">管理者の設定</button>':'<p>あなた宛ての申請はありません。</p>'
+  panel.innerHTML='<p>承認期限は申請から24時間です。承認すると、申請者は管理者に、譲渡先はマスターになります。両者に関連する未使用のパスワード再設定・復旧コードは無効になります。</p><form class=accessForm>'+fields+'<div role=alert></div></form><h3>譲渡履歴（直近50件）</h3>'+history.map(h=>'<p>'+name(h.sender)+' → '+name(h.recipient)+'　<b>'+states[h.status]+'</b><br><small>申請 '+date(h.created)+(h.ended?' ／ 終了 '+date(h.ended):'')+'</small></p>').join('')+(history.length?'':'履歴はありません')
+  const form=panel.querySelector('form')
+  form.onsubmit=async e=>{
+   e.preventDefault()
+   const action=e.submitter?.dataset.act
+   if(!action||form.busy)return
+   if(action==='request'&&!confirm(form.elements.target.selectedOptions[0].textContent+' さんにマスター権限の譲渡を申請しますか？'))return
+   if(action==='accept'&&!confirm('承認するとあなたがマスターになり、現在のマスターは管理者になります。承認しますか？'))return
+   form.busy=true
+   const confirmField=form.elements.namedItem('confirm')
+   try{
+    await api('transferMaster',{action,id:pending?.id,target:Number(form.elements.namedItem('target')?.value),confirm:confirmField?.value})
+    await update()
+    if(panel.isConnected&&box.open)await openTransfer()
+    toast({request:'譲渡を申請しました',cancel:'申請を取り消しました',decline:'申請を辞退しました',accept:'マスター権限を引き継ぎました'}[action])
+   }catch(err){form.querySelector('[role=alert]').textContent=err.message}
+   finally{if(confirmField)confirmField.value='';form.busy=false}
+  }
+ }catch(err){panel.textContent=err.message}
+}

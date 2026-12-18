@@ -133,6 +133,11 @@ export class Office {
      uid INTEGER PRIMARY KEY REFERENCES auth(id), role TEXT NOT NULL CHECK(role IN ('master','admin'))
     );`,
       `CREATE UNIQUE INDEX IF NOT EXISTS one_office_master ON office_roles(role) WHERE role='master';`,
+      `CREATE TABLE IF NOT EXISTS master_transfers(
+        id INTEGER PRIMARY KEY, sender INTEGER NOT NULL, recipient INTEGER NOT NULL,
+        created INTEGER NOT NULL, expires INTEGER NOT NULL, status TEXT NOT NULL, ended INTEGER
+      );`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS single_transfer ON master_transfers(status) WHERE status='pending';`,
       `CREATE TABLE IF NOT EXISTS role_changes(
      id INTEGER PRIMARY KEY,actor INTEGER NOT NULL,target INTEGER NOT NULL,role TEXT NOT NULL,at INTEGER NOT NULL
     );`,
@@ -169,6 +174,7 @@ export class Office {
   capacity(g) { return this.data.sizes?.[g] === 4 ? 40 : 10; }
 
   revoke(id) {
+    this.invalidateTransfer(id);
     this.dropMeeting(id);
     this.run("DELETE FROM sessions WHERE uid=?", id);
     this.run("DELETE FROM invites WHERE issuer=?", id);
@@ -234,6 +240,67 @@ export class Office {
   }
 
 
+  invalidateTransfer(uid) {
+    this.run("UPDATE master_transfers SET status='invalid',ended=? WHERE status='pending' AND (sender=? OR recipient=?)",Date.now(),uid,uid);
+  }
+  pendingTransfer(){
+    return this.one("SELECT * FROM master_transfers WHERE status='pending' AND expires>?",Date.now());
+  }
+  transferInfo(uid){
+    const master=this.roleOf(uid)==="master";
+    this.run("UPDATE master_transfers SET status='expired',ended=expires WHERE status='pending' AND expires<=?",Date.now());
+    const p=this.pendingTransfer();
+    return {
+      pending:master||p?.recipient===uid?p||null:null,
+      history:master?this.all("SELECT * FROM master_transfers ORDER BY id DESC LIMIT 50"):
+        this.all("SELECT * FROM master_transfers WHERE sender=? OR recipient=? ORDER BY id DESC LIMIT 50",uid,uid),
+      admins:master?this.all("SELECT a.id,a.email FROM auth a JOIN office_roles r ON a.id=r.uid WHERE r.role='admin' ORDER BY a.id")
+        .filter(a=>!this.data.people[a.id]?.suspended&&!this.data.people[a.id]?.deleted):[]
+    };
+  }
+  async transferMaster(b,uid,sid){
+    const action=b.action;
+    check(["request","cancel","accept","decline"].includes(action));
+    this.throttle("transfer:"+uid,10,60000);
+    if(action==="request"||action==="accept"){
+      const auth=this.one("SELECT salt,hash FROM auth WHERE id=?",uid);
+      const h=await hashPw(str(b.confirm,150),auth.salt);
+      check(timingSafeEqual(h,auth.hash),"本人のログインパスワードを確認してください");
+    }
+    // Password verification yields. Re-check all authority and the exact request under one transaction.
+    this.ctx.storage.transactionSync(()=>{
+      const now=Date.now();
+      check(this.one("SELECT uid FROM sessions WHERE sid=? AND exp>?",sid,now)?.uid===uid,"ログインし直してください");
+      const active=(id,role)=>{
+        const p=this.data.people[id];
+        return p&&!p.deleted&&!p.suspended&&this.roleOf(id)===role;
+      };
+      const row=this.pendingTransfer();
+      if(action==="request"){
+        const target=num(b.target,this.data.people.length);
+        check(active(uid,"master")&&active(target,"admin")&&target!==uid,"現在の管理者を選択してください");
+        check(!row,"すでに承認待ちの申請があります");
+        this.run("UPDATE master_transfers SET status='expired',ended=expires WHERE status='pending'");
+        this.run("INSERT INTO master_transfers(sender,recipient,created,expires,status) VALUES(?,?,?,?,'pending')",uid,target,now,now+86400000);
+        return;
+      }
+      check(row&&row.id===b.id,"申請は終了しています。最新の状態を確認してください");
+      const {sender,recipient}=row;
+      check(uid===(action==="cancel"?sender:recipient)&&active(sender,"master")&&active(recipient,"admin"),"申請の当事者のみ操作できます");
+      if(action==="accept"){
+        this.run("UPDATE office_roles SET role='admin' WHERE uid=?",sender);
+        this.run("UPDATE office_roles SET role='master' WHERE uid=?",recipient);
+        check(this.roleOf(sender)==="admin"&&this.roleOf(recipient)==="master");
+        this.run("DELETE FROM recovery WHERE uid IN (?,?) OR actor IN (?,?)",sender,recipient,sender,recipient);
+      }
+      const status={accept:"accepted",cancel:"cancelled",decline:"declined"}[action];
+      this.run("UPDATE master_transfers SET status=?,ended=? WHERE id=?",status,now,row.id);
+    });
+    this.broadcast();
+    return {ok:true};
+  }
+
+
   changeRole(actor, b) {
     check(this.roleOf(actor) === "master", "マスターのみ変更できます");
     const id = num(b.target, this.data.people.length), old = this.roleOf(id);
@@ -241,6 +308,7 @@ export class Office {
     check(["admin", "member"].includes(b.role) && old !== b.role && old === b.previous, "権限が変更されています。最新の一覧で確認してください");
     this.ctx.storage.transactionSync(() => {
       this.run("DELETE FROM recovery WHERE uid=? OR actor=?",id,id);
+      this.invalidateTransfer(id);
       if (b.role === "admin") this.run("INSERT INTO office_roles VALUES(?,'admin')", id);
       else this.run("DELETE FROM office_roles WHERE uid=? AND role='admin'", id);
       this.run("INSERT INTO role_changes(actor,target,role,at) VALUES(?,?,?,?)", actor, id, b.role, Date.now());
@@ -319,6 +387,7 @@ export class Office {
   cleanup(now) {
     if (now - this.lastCleanup < 60000) return;
     this.lastCleanup = now;
+    this.run("UPDATE master_transfers SET status='expired',ended=expires WHERE status='pending' AND expires<=?",now);
     this.run("DELETE FROM recovery WHERE exp<?", now);
     this.run("DELETE FROM sessions WHERE exp<?", now);
     this.run("DELETE FROM invites WHERE exp<?", now);
@@ -365,9 +434,11 @@ export class Office {
         ...presence[index],
       };
     });
+    const transfer=manager?this.pendingTransfer():null;
     const messages = this.recent("dm:"+uid, "SELECT * FROM messages WHERE src=? OR dst=? ORDER BY id DESC LIMIT 100", uid, uid);
     const groupMessages = this.recent("group:"+me.g, "SELECT id,src,body,t,edited,deleted FROM group_chat WHERE g=? ORDER BY id DESC LIMIT 100", me.g);
     return {
+      transferPending: !!transfer && (transfer.sender===uid||transfer.recipient===uid),
       uid, people, dmReady: this.chatTokens.get(uid)?.exp > now, suggest: me.suggest,
       groupMessages, names: cur.names, themes: cur.themes, sizes: cur.sizes || cur.names.map(() => 1),
       posts: cur.posts.filter((pp) => manager || pp.g < 0 || pp.g === me.g),
@@ -404,7 +475,7 @@ export class Office {
 
   // 1分ごとの定期処理: 在席同期refresh・期限切れ掃除・時刻経過による表示変化の反映
   async alarm() {
-    const changed=this.expireIdle(Date.now());
+    const changed=this.expireIdle(Date.now()) || !!this.one("SELECT id FROM master_transfers WHERE status='pending' AND expires<=?",Date.now());
     this.cleanup(Date.now());
     this.broadcast(null, !changed);
     if (this.ctx.getWebSockets().length)
@@ -792,6 +863,11 @@ export class Office {
         check(manager,"管理者のみ操作できます");
         if(op==="accessLog") return json(this.all("SELECT * FROM account_log ORDER BY id DESC LIMIT 50"));
         return json(await this.manageAccess(b,uid,sid));
+      }
+      if (op==="transferMaster" || op==="transferInfo") {
+        check(manager,"管理者のみ操作できます");
+        if(op==="transferInfo")return json(this.transferInfo(uid));
+        return json(await this.transferMaster(b,uid,sid));
       }
       if (op === "roleDirectory") {
         check(role === "master", "マスターのみアクセスできます");

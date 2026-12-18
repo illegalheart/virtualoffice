@@ -218,7 +218,7 @@ def build_assets():
         ("else if(m.type==='presence')applyPresence(m)", "else if(m.type==='presence')applyPresence(m);else spacePacket(m)"),
         ("liveSocket.onopen=()=>{liveRetry=1000}", "liveSocket.onopen=()=>{liveRetry=1000;syncSpace()}"),
         ("liveSocket.onclose=()=>{", "liveSocket.onclose=e=>{if(e.code===4001){location.reload();return}"),
-        ("let i=g<0?me().g:g;modal('オフィス管理',", """let i=g<0||g>=100?me().g:g;modal('オフィス管理','<button class=wide onclick="accessPanel()">アカウント管理・PW再設定</button>'+"""),
+        ("let i=g<0?me().g:g;modal('オフィス管理',", """let i=g<0||g>=100?me().g:g;modal('オフィス管理','<button class=wide onclick="accessPanel()">アカウント管理・PW再設定</button>'+transferButton()+"""),
         (" $('auth').onsubmit=", """ if(!reg&&!config.first)article.insertAdjacentHTML('beforeend','<button class=wide onclick="forgot()">パスワードを忘れた方</button>')
  $('auth').onsubmit="""),
     ]:
@@ -273,6 +273,7 @@ def build_assets():
     assert app.count("<small>予定時刻にひとこと")==1
     app=app.replace("<small>予定時刻にひとこと", """<button type=button class=removeReturn onclick="document.getElementById(&quot;until&quot;).value=&quot;&quot;">戻り予定を削除</button><small>変更は保存後に反映されます。</small><small>予定時刻にひとこと""")
     app=resource("interiors.js")+"\n"+app
+    app=app.replace(":'管理者メニュー'\n $('account').title",":data.transferPending?'管理者メニュー ● 譲渡申請':'管理者メニュー'\n $('account').title")
     app=resource("notifications.js")+"\n"+app
     return {
         "index.html": open(os.path.join(TEAM, "index.html"), encoding="utf-8").read(),
