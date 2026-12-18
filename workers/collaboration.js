@@ -10,14 +10,7 @@ function whereabouts(x){
 function collabButtons(id){
  return '<div class="together"><button onclick="inviteForm('+id+')">🚶 一緒に移動</button><button onclick="noteForm('+id+')">📌 付箋を残す</button></div>'
 }
-function noteForm(id){
- modal('📌 '+esc(person(id).name)+' さんのデスク','<p>本人だけが読めます。剥がすまで残ります。</p><textarea class=wide rows=4 maxlength=200 id=stickyText placeholder="伝言を入力（200文字まで）"></textarea><button class="wide primary" onclick="collab(\'pin\',{to:'+id+',text:$(\'stickyText\').value})">付箋を貼る</button>')
- $('stickyText').focus()
-}
 function colleague(id){return esc(person(id)?.name||'退職者')}
-function openPins(){
- modal('📌 自分の付箋','<div id=pinList>'+(data.pins.map(p=>`<article class="stickyPaper"><strong>${colleague(p.src)}</strong>　<small>${new Date(p.at).toLocaleString('ja-JP')}</small><p>${esc(p.body)}</p><button onclick="collab('removePin',{id:${p.id}})">剥がす</button></article>`).join('')||'付箋はありません')+'</div>')
-}
 function inviteForm(id,key=''){
  const rooms=SHARED.map(s=>'s:'+s.id)
  groups.forEach((name,i)=>{
@@ -28,12 +21,32 @@ function inviteForm(id,key=''){
  })
  const selected=key||spotKey(me())
  const options=rooms.filter(k=>!data.locks[k]||data.locks[k].owner===uid).map(k=>`<option value="${k}" ${k===selected?'selected':''}>${data.locks[k]?'🔒 ':''}${esc(roomTitle(k))}</option>`).join('')
- const peers=data.people.filter(x=>!x.deleted&&!x.suspended&&x.id!==uid&&(id==null||x.id===id))
+ const peers=data.people.filter(x=>!x.deleted&&!x.suspended&&x.id!==uid)
  if(!peers.length)return toast('招待できるメンバーがいません')
- modal('🚶 一緒に移動',`<label>誘う相手<select class=wide id=travelPeer>${peers.map(x=>`<option value="${x.id}">${esc(x.name)} ・ ${esc(groups[x.g])}</option>`).join('')}</select></label>
- <label>行き先<select class=wide id=travelRoom ${key?'disabled':''}>${options}</select></label>
- <p>あなたは送信時に移動し、相手は承諾すると移動します。お誘いは10分後、またはあなたが退出すると終了します。</p>
- <button class="wide primary" onclick="collab('invite',{to:+$('travelPeer').value,room:$('travelRoom').value})">移動して誘う</button>`)
+ modal('🚶 一緒に移動',`<label>行き先<select class=wide id=travelRoom ${key?'disabled':''}>${options}</select></label>
+ <input class=wide type=search id=peerFilter placeholder="名前・部署で絞り込み">
+ <div class=row><button id=peerAll>表示中を選択</button><button id=peerNone>選択を解除</button><strong id=peerCount></strong></div>
+ <div id=travelPeers>${peers.map(x=>`<label><input type=checkbox value="${x.id}" ${x.id===id?'checked':''}> <span>${esc(x.name)}<small>${esc(groups[x.g])}</small></span>${status(x)}</label>`).join('')}</div>
+ <p>最大40人まで。あなたは送信時に移動し、相手は各自の承諾後に移動します。10分後またはあなたの退出時に終了します。</p>
+ <button class="wide primary" id=inviteSelected>移動して誘う</button>`)
+ const boxes=[...$('travelPeers').querySelectorAll('input')]
+ const chosen=()=>boxes.filter(el=>el.checked).map(el=>+el.value)
+ function redraw(){
+  for(const el of boxes){
+   const p=person(+el.value)
+   el.disabled=spotKey(p)===$('travelRoom').value
+   if(el.disabled)el.checked=false
+   el.parentElement.hidden=!norm(p.name+' '+groups[p.g]+' '+(p.nick||'')).includes(norm($('peerFilter').value))
+  }
+  const n=chosen().length
+  $('peerCount').textContent=n+'人選択'
+  $('inviteSelected').disabled=!n||n>40
+ }
+ $('peerAll').onclick=()=>{for(const el of boxes)if(!el.disabled&&!el.parentElement.hidden&&chosen().length<40)el.checked=true;redraw()}
+ $('peerNone').onclick=()=>{boxes.forEach(el=>el.checked=false);redraw()}
+ $('peerFilter').oninput=$('travelRoom').onchange=$('travelPeers').onchange=redraw
+ $('inviteSelected').onclick=e=>opRun(()=>collab('invite',{targets:chosen(),room:$('travelRoom').value}),e.currentTarget)
+ redraw()
 }
 function offerCard(o){
  const incoming=o.dst===uid
@@ -58,7 +71,7 @@ function refreshCollab(){
   el.classList.toggle('hasItems',!!n)
  }
  count($('travelBtn'),'🚶 お誘い',incoming.length)
- count($('pinsBtn'),'📌 付箋',pins.length)
+ count($('pinsBtn'),'📌 付箋',pins.filter(p=>!p.seen).length)
  if(previousCollab?.uid===uid){
   const next=incoming.find(o=>!previousCollab.offers.has(o.id))
   if(next)toast(next.request?'入室申請が届きました':'お誘いが届きました',openOffers,'確認')
@@ -75,7 +88,7 @@ async function collab(kind,params){
  box.close()
  if(kind==='invite'||kind==='accept')go(uid)
  if(kind==='removePin'&&data.pins.length)openPins()
- const text={pin:'付箋を貼りました',invite:'お誘いを送りました',knock:'入室を申請しました',approve:'承認して招待しました',lock:'施錠しました',unlock:'解錠しました'}[kind]
+ const text={pin:'付箋を貼りました',invite:params.targets?.length+'人にお誘いを送りました',knock:'入室を申請しました',approve:'承認して招待しました',lock:'施錠しました',unlock:'解錠しました'}[kind]
  if(text)toast(text)
 }
 function areaControls(sp,joined){
@@ -92,4 +105,120 @@ function areaControls(sp,joined){
  }else html+=`<button class="wide primary" onclick="joinSpot('${sp}')">この場所に入る</button>`
  if(lock&&(lock.owner===uid||canManage()))html+=control('unlock','🔓 解錠する')
  return html
+}
+
+function watchButton(x){
+ if(x.id===uid||!x.allowWatch||x.suspended)return ''
+ const w=data.waiting?.find(w=>w.target===x.id)
+ if(!w&&available(x))return ''
+ return '<button class=wide id=watch onclick="toggleWatch('+x.id+','+!w+')">'+(w?(w.ready?'空き待ち通知を確認済みにする':'空き待ちを解除'):'🔔 連絡可能になったら通知')+'</button>'
+}
+async function toggleWatch(to,enable){
+ if(await action('collaborate',{action:'watch',to,enable},false)){
+  toast(enable?'24時間以内に連絡可能になったらお知らせします':'空き待ち一覧から削除しました')
+  if(box.open&&$('waitingList'))watchList()
+ }
+}
+let announcedWait,announcedFor
+function checkWatch(){
+ if(!$('waitingBtn'))$('tools').insertAdjacentHTML('beforeend','<button id=waitingBtn onclick="watchList()"></button>')
+ const localKey='wait-notices-'+uid
+ if(announcedFor!==uid){
+  announcedFor=uid
+  announcedWait=new Set()
+  try{announcedWait=new Set(JSON.parse(sessionStorage.getItem(localKey)||'[]'))}catch{}
+ }
+ const list=data.waiting||[],ready=list.filter(w=>w.ready)
+ const btn=$('waitingBtn')
+ btn.textContent='🔔 空き待ち'+(ready.length?' 新着 '+ready.length:list.length?' ('+list.length+')':'')
+ btn.classList.toggle('hasItems',!!ready.length)
+ if(!focused(me())){
+  const fresh=ready.filter(w=>!announcedWait.has(w.ready+'-'+w.target))
+  announcedWait=new Set(ready.map(w=>w.ready+'-'+w.target))
+  try{sessionStorage.setItem(localKey,JSON.stringify([...announcedWait]))}catch{}
+  if(fresh.length)toast((fresh.length===1?person(fresh[0].target).name+' さん':fresh.length+'人')+'が連絡可能になりました',watchList,'空き待ちを確認')
+ }
+ if(box.open&&$('waitingList'))watchList()
+}
+function watchList(){
+ const list=[...(data.waiting||[])].sort((a,b)=>b.ready-a.ready)
+ opPage('🔔 空き待ち','<div id=waitingList><small>相手が通知を許可しているときに、メンバー詳細から登録できます。登録から24時間以内に連絡可能または仕事中に戻ると一度お知らせします。</small></div>'+
+ opEntries(list,w=>'<article><b>'+colleague(w.target)+'</b>　'+status(person(w.target))+'<small>'+(w.ready?'連絡可能になった時刻 '+opTime(w.ready):'待機中 ・ '+opTime(w.expires)+' まで')+'</small><div class=row>'+opBtn('居場所を見る','go('+w.target+')')+opBtn('個別チャット','chat('+w.target+')')+opBtn(w.ready?'確認済み':'解除','toggleWatch('+w.target+',false)')+'</div></article>')+
+ opBtn('自分の通知許可を設定','settings()'),'')
+}
+function phraseMenu(field,anchor){
+ const sel=document.createElement('select')
+ sel.className='phraseMenu'
+ sel.setAttribute('aria-label','定型文を挿入')
+ sel.add(new Option('💬 定型文',''))
+ for(const t of data.phrases||[])sel.add(new Option(t,t))
+ sel.add(new Option('＋ 入力中の文を登録',''))
+ sel.onchange=async()=>{
+  const add=sel.selectedIndex===sel.options.length-1,text=sel.value
+  sel.selectedIndex=0
+  if(add){
+   const next=field.value.trim()
+   if(!next||next.length>100||/[\r\n]/.test(next))return toast('入力欄に100文字以内の1行を入力してください')
+   if(await savePhrases([...(data.phrases||[]),next])&&sel.isConnected)sel.add(new Option(next,next),sel.options.length-1)
+   return
+  }
+  if(!text)return
+  const a=field.selectionStart,b=field.selectionEnd
+  if(field.value.length-(b-a)+text.length>field.maxLength)return toast('入力できる文字数を超えています')
+  field.setRangeText(text,a,b,'end')
+  field.dispatchEvent(new Event('input',{bubbles:true}))
+  field.focus()
+ }
+ if(anchor)anchor.append(sel)
+ else field.before(sel)
+}
+async function savePhrases(items){
+ if(items.length>30||new Set(items).size!==items.length){toast('重複または件数を確認してください');return false}
+ if(await action('collaborate',{action:'phrases',items},false)){
+  toast('定型文を保存しました')
+  return true
+ }
+ return false
+}
+function phraseEditor(){
+ opPage('💬 定型文の管理','<small>1行につき1件、各100文字まで。最大30件をこのアカウントで共有します。行を消すと削除できます。</small><textarea id=phraseText rows=10 placeholder="承知しました。&#10;5分後に伺います。"></textarea>'+opBtn('定型文を保存','savePhraseEditor()',true),'settings()')
+ $('phraseText').value=(data.phrases||[]).join('\n')
+}
+async function savePhraseEditor(){
+ const items=$('phraseText').value.split('\n').map(s=>s.trim()).filter(Boolean)
+ if(await savePhrases(items))box.close()
+}
+const paperColors=['黄色','ピンク','ミント','水色','ラベンダー'],paperLevels=['通常','重要','至急']
+function noteForm(id,reply=null){
+ const parent=data.pins.find(p=>p.id===reply)
+ opPage('📌 '+colleague(id)+' さんのデスク',(parent?'<small>付箋 #'+reply+' への返信</small>':'')+
+ '<div class=row><label>色<select id=pinShade onchange="paperPreview()">'+opts(paperColors,parent?.shade||0)+'</select></label><label>重要度<select id=pinPriority>'+opts(paperLevels,0)+'</select></label></div>'+
+ '<textarea rows=5 maxlength=200 id=stickyText placeholder="伝言を入力（200文字まで）"></textarea><small>本文は受取人だけが閲覧できます。開くと送信者に既読時刻が伝わります。</small>'+
+ opBtn(reply?'返信を貼る':'付箋を貼る','sendPaper('+id+','+reply+')',true),reply?'openPins()':'')
+ paperPreview()
+ $('stickyText').focus()
+}
+function paperPreview(){$('stickyText').className='paper'+$('pinShade').value}
+async function sendPaper(to,reply){
+ await collab('pin',{to,reply,shade:+$('pinShade').value,priority:+$('pinPriority').value,text:$('stickyText').value})
+}
+function paperMeta(p){
+ return '<small>#'+p.id+' ・ '+opTime(p.at)+(p.reply?' ・ #'+p.reply+' への返信':'')+'</small><strong>'+paperLevels[p.priority]+'</strong>　'
+}
+function openPins(){
+ opPage('📌 自分の付箋','<div id=pinList>'+opBtn('送信履歴・既読確認','sentPapers()')+'</div><small>開くと既読時刻が相手に伝わります。重要度順に表示します。</small>'+
+ opEntries(data.pins,p=>'<article class="stickyPaper paper'+p.shade+'">'+paperMeta(p)+colleague(p.src)+'　'+opBtn(p.seen?'開く':'未読 ・ 開く','readPaper('+p.id+')')+'</article>'),'')
+}
+async function readPaper(id){
+ const p=data.pins.find(p=>p.id===id)
+ if(!p)return openPins()
+ opPage('📌 受け取った付箋','<article class="stickyPaper paper'+p.shade+'">'+paperMeta(p)+colleague(p.src)+'<p>'+esc(p.body)+'</p></article><div class=row>'+
+ (person(p.src)&&!person(p.src).deleted&&!person(p.src).suspended?opBtn('返信','noteForm('+p.src+','+id+')',true):'')+
+ opBtn('剥がす',"collab('removePin',{id:"+id+"})")+'</div>','openPins()')
+ if(!p.seen)await action('collaborate',{action:'readPin',id},false)
+}
+async function sentPapers(){
+ const items=await api('sentPins')
+ opPage('付箋の送信履歴','<small>最新100件 ・ 既読時刻を確認するには更新してください。</small>'+opBtn('更新','sentPapers()')+
+ opEntries(items,p=>'<article class="stickyPaper paper'+p.shade+'">'+paperMeta(p)+colleague(p.dst)+' さんへ<small>'+(p.seen?'既読 '+opTime(p.seen):'未読')+'</small></article>'),'openPins()')
 }

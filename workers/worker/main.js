@@ -171,6 +171,9 @@ export class Office {
   }
   setupOperations(){
     for(const schema of [
+      "waiting(uid INTEGER,target INTEGER,expires INTEGER,ready INTEGER,PRIMARY KEY(uid,target))",
+      "phrases(uid INTEGER PRIMARY KEY,items TEXT)",
+      "pin_details(id INTEGER PRIMARY KEY,src INTEGER,dst INTEGER,shade INTEGER,priority INTEGER,reply INTEGER,seen INTEGER,at INTEGER)",
       "delegates(uid INTEGER PRIMARY KEY,g INTEGER)",
       "events(id INTEGER PRIMARY KEY,actor INTEGER,detail TEXT,at INTEGER)",
       "device(sid TEXT PRIMARY KEY,ref TEXT UNIQUE,agent TEXT,last INTEGER)",
@@ -182,6 +185,8 @@ export class Office {
       "daily(date TEXT PRIMARY KEY,hits INTEGER)",
       "vault(id INTEGER PRIMARY KEY,k TEXT)"
     ])this.run("CREATE TABLE IF NOT EXISTS "+schema);
+    this.run("CREATE INDEX IF NOT EXISTS pins_sent ON pin_details(src,id)");
+    this.run("INSERT OR IGNORE INTO pin_details SELECT id,src,dst,0,0,NULL,0,at FROM desk_notes");
     this.run("INSERT OR IGNORE INTO tickets(code,issuer,g,exp,issued,uses,quota) SELECT code,issuer,g,exp,exp-86400000,0,1 FROM invites");
     this.run("INSERT OR IGNORE INTO vault VALUES(1,?)",token());
   }
@@ -387,7 +392,7 @@ export class Office {
     const bytes=s=>Uint8Array.from(atob(s.replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0));
     const key=await crypto.subtle.importKey("raw",bytes(this.one("SELECT k FROM vault").k),"AES-GCM",false,["encrypt","decrypt"]);
     guard();
-    const tables=["messages","group_chat","desk_notes","boards","minutes"];
+    const tables=["messages","group_chat","desk_notes","boards","minutes","pin_details"];
     const d=this.data,ids=this.all("SELECT id,email FROM auth ORDER BY id");
     if(b.op==="backup"){
       const data={names:d.names,themes:d.themes,sizes:d.sizes,posts:d.posts,people:d.people.map(({id,name,g,seat})=>({id,name,g,seat}))};
@@ -411,6 +416,10 @@ export class Office {
     this.ctx.storage.transactionSync(()=>{
       for(const t of tables){
         this.run("DELETE FROM "+t);
+        if(t==="pin_details"&&!snap[t]){
+          this.run("INSERT INTO pin_details SELECT id,src,dst,0,0,NULL,0,at FROM desk_notes");
+          continue;
+        }
         for(const row of snap[t]){
           const values=Object.values(row);
           this.run("INSERT INTO "+t+" VALUES("+values.map(()=>"?").join(",")+")",...values);
@@ -683,6 +692,7 @@ export class Office {
     this.flushDaily();
     this.run("DELETE FROM device WHERE sid NOT IN (SELECT sid FROM sessions)");
     this.run("DELETE FROM reception WHERE visit IN (SELECT id FROM visits WHERE exp<=?)",now);
+    this.run("DELETE FROM pin_details WHERE at<? AND id NOT IN (SELECT id FROM desk_notes)",now-90*86400000);
     this.run("DELETE FROM events WHERE at<?",now-90*86400000);
     this.run("UPDATE visits SET client=NULL,pass=NULL WHERE exp<=? AND (client IS NOT NULL OR pass IS NOT NULL)",now);
     this.run("UPDATE master_transfers SET status='expired',ended=expires WHERE status='pending' AND expires<=?",now);
@@ -755,14 +765,15 @@ export class Office {
   broadcast(audience = null, tick = false) {
     const sockets = this.ctx.getWebSockets(), now = Date.now();
     const presence = this.presence(now, sockets);
+    const changed=this.advanceWaiting(presence,now);
     let directory;
     for (const ws of sockets) {
       const att = ws.deserializeAttachment(), uid = att?.uid;
       if (uid === undefined || !this.data.people[uid]) continue;
       if (att.exp && att.exp < Date.now()) { try { ws.close(1000, "session expired"); } catch {} continue; }
-      if (audience && !audience(uid)) continue;
+      if (audience && !audience(uid)&&!changed.has(uid)) continue;
       try {
-        if (tick && att.compact) {
+        if (tick && att.compact&&!changed.has(uid)) {
           ws.send(JSON.stringify({type:"presence", uid, presence,
             source:this.sources.get(uid)?.p || "", dmReady:this.chatTokens.get(uid)?.exp > now}));
         } else {
@@ -894,11 +905,29 @@ export class Office {
     });
     return changed||before.length!==d.offers.length;
   }
+  canContact(p,state,now){
+    return [0,1].includes(state.mode<0?state.auto:state.mode)&&p.pref!=="集中中"&&p.place!=="休暇"&&!(p.focusEnd>now);
+  }
+  advanceWaiting(presence,now){
+    const notify=new Set();
+    for(const w of this.all("SELECT * FROM waiting")){
+      const p=this.data.people[w.target];
+      if(!p?.allowWatch||p.deleted||p.suspended||w.expires<=now){
+        this.run("DELETE FROM waiting WHERE uid=? AND target=?",w.uid,w.target);
+      }else if(!w.ready&&this.canContact(p,presence[w.target],now)){
+        this.run("UPDATE waiting SET ready=? WHERE uid=? AND target=?",now,w.uid,w.target);
+      }else continue;
+      notify.add(w.uid);
+    }
+    return notify;
+  }
   collaborationState(uid){
     const locks={};
     for(const [key,l] of Object.entries(this.data.roomLocks||{}))locks[key]={owner:l.owner,inside:l.inside.includes(uid)};
     return {locks,offers:(this.data.offers||[]).filter(o=>(o.src===uid||o.dst===uid)&&o.exp>Date.now()),
-      pins:this.all("SELECT id,src,body,at FROM desk_notes WHERE dst=? ORDER BY id DESC",uid)};
+      waiting:this.all("SELECT target,expires,ready FROM waiting WHERE uid=? AND expires>?",uid,Date.now()).filter(w=>this.data.people[w.target]?.allowWatch),
+      phrases:JSON.parse(this.one("SELECT items FROM phrases WHERE uid=?",uid)?.items||"[]"),
+      pins:this.all("SELECT p.*,n.body FROM desk_notes n JOIN pin_details p ON p.id=n.id WHERE n.dst=? ORDER BY p.priority DESC,p.id DESC",uid)};
   }
   collaborate(uid,b){
     const d=this.data,x=d.people[uid],action=b.action,now=Date.now();
@@ -908,12 +937,41 @@ export class Office {
       check(id!==uid&&!y.deleted&&!y.suspended,"相手を確認してください");
       return y;
     };
+    if(action==="watch"){
+      const y=peer(b.to);
+      if(b.enable===true){
+        check(y.allowWatch,"相手が空き待ち通知を許可していません");
+        const s=this.presence(now,this.ctx.getWebSockets())[y.id];
+        check(!this.canContact(y,s,now),"すでに連絡できます");
+        this.run("INSERT OR IGNORE INTO waiting VALUES(?,?,?,0)",uid,y.id,now+86400000);
+      }else this.run("DELETE FROM waiting WHERE uid=? AND target=?",uid,y.id);
+      return id=>id===uid;
+    }
+    if(action==="phrases"){
+      check(Array.isArray(b.items)&&b.items.length<=30,"定型文は30件までです");
+      const items=b.items.map(t=>str(t,100));
+      check(items.every(t=>t&&!t.includes("\n")&&!t.includes("\r"))&&new Set(items).size===items.length,"空欄や重複を確認してください");
+      this.run("INSERT OR REPLACE INTO phrases VALUES(?,?)",uid,JSON.stringify(items));
+      return id=>id===uid;
+    }
+    if(action==="readPin"){
+      const p=this.one("SELECT * FROM pin_details WHERE id=? AND dst=?",num(b.id,Number.MAX_SAFE_INTEGER),uid);
+      check(p);
+      if(!p.seen)this.run("UPDATE pin_details SET seen=? WHERE id=?",now,p.id);
+      return id=>id===uid||id===p.src;
+    }
     if(action==="pin"){
       const y=peer(b.to),text=str(b.text,200);
       check(text,"付箋の内容を入力してください");
       this.throttle("pin"+uid,12,60000);
       check(this.one("SELECT count(*) AS n FROM desk_notes WHERE dst=?",y.id).n<50,"相手の付箋がいっぱいです");
-      this.run("INSERT INTO desk_notes(src,dst,body,at) VALUES(?,?,?,?)",uid,y.id,text,now);
+      const shade=num(b.shade??0,5),priority=num(b.priority??0,3),reply=b.reply??null;
+      if(reply!==null)check(this.one("SELECT id FROM pin_details WHERE id=? AND dst=? AND src=?",num(reply,Number.MAX_SAFE_INTEGER),uid,y.id),"返信先が無効です");
+      this.ctx.storage.transactionSync(()=>{
+        this.run("INSERT INTO desk_notes(src,dst,body,at) VALUES(?,?,?,?)",uid,y.id,text,now);
+        const id=this.one("SELECT id FROM desk_notes ORDER BY id DESC LIMIT 1").id;
+        this.run("INSERT INTO pin_details VALUES(?,?,?,?,?,?,0,?)",id,uid,y.id,shade,priority,reply,now);
+      });
       return id=>id===y.id;
     }
     if(action==="removePin"){
@@ -939,11 +997,13 @@ export class Office {
       check(lock&&(lock.owner===uid||["admin","master"].includes(this.roleOf(uid))),"施錠者または管理者のみ解除できます");
       delete d.roomLocks[room];
     }else if(action==="invite"){
-      const y=peer(b.to);
+      const ids=Array.isArray(b.targets)?b.targets:[b.to];
+      check(ids.length&&ids.length<=40&&new Set(ids).size===ids.length,"招待する相手は1〜40人で選択してください");
+      const targets=ids.map(peer);
       check(!lock||lock.owner===uid,"施錠した人だけが招待できます");
-      check(this.locationKey(y)!==room,"相手はすでにこの場所にいます");
+      check(targets.every(y=>this.locationKey(y)!==room),"すでに同じ場所にいる人を外してください");
       this.moveToArea(x,room);
-      send(uid,y.id);
+      for(const y of targets)send(uid,y.id);
     }else if(action==="knock"){
       check(lock&&!lock.inside.includes(uid),"施錠状態が変わりました");
       send(uid,lock.owner,true);
@@ -1354,6 +1414,9 @@ export class Office {
         this.revoke(target);
         this.record(uid,"社員削除 "+data.people[target].name);
         this.run("DELETE FROM delegates WHERE uid=?",target);
+        this.run("DELETE FROM phrases WHERE uid=?",target);
+        this.run("DELETE FROM waiting WHERE uid=? OR target=?",target,target);
+        this.run("DELETE FROM pin_details WHERE dst=?",target);
         this.run("DELETE FROM desk_notes WHERE dst=?",target);
         this.run("DELETE FROM auth WHERE id=?", target);
         this.run("DELETE FROM office_roles WHERE uid=?", target);
@@ -1427,6 +1490,7 @@ export class Office {
           "選択した席は使用中です。別の席を選んでください");
         x.seat = seat; data.rev = (data.rev || 0) + 1; this.persist();
       }
+      if(op==="sentPins")return json(this.all("SELECT id,dst,shade,priority,reply,seen,at FROM pin_details WHERE src=? ORDER BY id DESC LIMIT 100",uid));
       if(op==="collaborate"){
         const audience=this.collaborate(uid,b);
         this.broadcast(audience);

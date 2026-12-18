@@ -8,3 +8,23 @@
 .located{outline:3px solid #ef6800!important;outline-offset:3px;border-radius:8px}
 @media(prefers-reduced-motion:no-preference){.located{animation:locateGlow .65s ease-in-out 4 alternate}}
 @keyframes locateGlow{to{outline-offset:8px;outline-color:#ffad00}}
+
+#tools #waitingBtn.hasItems{color:#9f3124;background:#ffebe6;border-color:#ffb8a9}
+.ops .stickyPaper{border:1px solid #15295224;border-radius:4px 4px 18px 4px}
+.ops .stickyPaper p{white-space:pre-wrap;overflow-wrap:anywhere}
+.ops .paper0,#stage .deskPin.paper0{background:#fff2b6}
+.ops .paper1,#stage .deskPin.paper1{background:#ffdce8}
+.ops .paper2,#stage .deskPin.paper2{background:#ccf5df}
+.ops .paper3,#stage .deskPin.paper3{background:#d7edff}
+.ops .paper4,#stage .deskPin.paper4{background:#e8dfff}
+#travelPeers{max-height:36vh;overflow:auto;border:1px solid #d8e2f8;border-radius:12px;margin:10px 0}
+#travelPeers label:not([hidden]){display:flex;align-items:center;padding:10px;gap:12px;margin:0;border-bottom:1px solid #e3ebfb;cursor:pointer}
+#travelPeers label:has(:checked){background:#ebf3ff}
+#travelPeers label:has(:disabled){opacity:.55;cursor:default}
+#travelPeers span{flex:1;min-width:0;overflow-wrap:anywhere}
+#travelPeers input{width:18px;height:18px;margin:0;accent-color:#4144b6}
+#travelPeers small{display:block;color:#546484}
+#room .phraseMenu,#box .phraseMenu{width:125px;max-width:100%;padding:7px;font-size:13px;border-radius:10px;color:#263872}
+#box .phraseMenu{margin:5px 0}
+#areaSend{flex-wrap:wrap}
+#areaSend input{min-width:min(150px,100%)}

@@ -293,6 +293,15 @@ def build_assets():
     app=app.replace(" <small>同じエリアの人だけ", """ ${meeting?roomTools():''}
  <small>同じエリアの人だけ""")
     app=app.replace("modal('自分の設定',roleBadge(x)+", """modal('自分の設定',roleBadge(x)+'<button class=wide onclick="opRun(deviceUI)">ログイン端末</button>'+""")
+    # Server-backed availability subscriptions and personal chat snippets.
+    app=app[:app.index("const watchKey=")]+app[app.index("function focusDialog()"):]
+    app=app.replace("個別チャット・伝言</button>'+collabButtons(pick)+''", "個別チャット・伝言</button>'+collabButtons(pick)+watchButton(sel2)")
+    app=app.replace("modal('自分の設定',roleBadge(x)+", "modal('自分の設定',roleBadge(x)+opBtn('💬 定型文の管理','phraseEditor()')+")
+    app=app.replace("  const input=$('speech')", "  const input=$('speech')\n  phraseMenu(input,bar.querySelector('.quick'))")
+    app=app.replace(" updateBar();$('roomText').focus()", " phraseMenu($('roomText'));updateBar();$('roomText').focus()")
+    app=app.replace("historyView();$('msg').focus()", "historyView();phraseMenu($('msg'));$('msg').focus()")
+    app=app.replace(" $('areaSend').elements[0].focus()", " phraseMenu($('areaSend').elements[0],$('areaSend'));$('areaSend').elements[0].focus()")
+    app=app.replace("class=deskPin aria-label", "class=\"deskPin paper'+data.pins[0].shade+'\" aria-label")
     app=resource("operations.js")+"\n"+app
     app=resource("collaboration.js")+"\n"+app
     app=resource("notifications.js")+"\n"+app
