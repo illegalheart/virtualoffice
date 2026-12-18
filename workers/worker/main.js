@@ -18,6 +18,7 @@
 
 /*SPACE_RULES*/
 const ASSETS = /*__ASSETS__*/{};
+const iconLinks = '<link rel="icon" href="/favicon.ico?v=1" sizes="16x16 32x32 48x48"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=1">';
 const SETUP_HASH = "__SETUP_HASH__";
 
 const enc = new TextEncoder();
@@ -1760,7 +1761,7 @@ export class Office {
       if(path.startsWith("/callback/")){
         const message=/^[ぁ-龥]/.test(e.message||"")?e.message:"認証できませんでした。再度お試しください";
         headers.set("Content-Type","text/html; charset=utf-8");
-        return new Response('<!doctype html><meta name=viewport content="width=device-width"><title>認証エラー</title><p>'+message.replace(/[<>&]/g,"")+'</p><a href="/">ログイン画面へ戻る</a>',{status:400,headers});
+        return new Response('<!doctype html><meta name=viewport content="width=device-width">'+iconLinks+'<title>認証エラー</title><p>'+message.replace(/[<>&]/g,"")+'</p><a href="/">ログイン画面へ戻る</a>',{status:400,headers});
       }
       return json({ error: /^[ぁ-龥]/.test(e.message || "") ? e.message : "処理できませんでした。設定と入力を確認してください" }, 400);
     }
@@ -1788,7 +1789,7 @@ async function gateOk(request) {
 function gatePage(error, base) {
   const html = `<!doctype html><html lang=ja><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
-<title>ドットオフィス</title>
+${iconLinks}<title>ドットオフィス</title>
 <style>body{margin:0;background:#f3f7fd;color:#142344;font:15px "Yu Gothic UI",Meiryo,sans-serif;
 display:grid;place-items:center;min-height:100vh}
 .card{background:white;border-radius:26px;box-shadow:0 18px 55px #27477b25;
@@ -1836,9 +1837,15 @@ export default {
     const path = url.pathname;
     const base = { "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" };
     if(path==="/visit"){
-      if(request.method==="GET")return new Response(ASSETS["visitor.html"],{headers:{...base,"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
+      if(request.method==="GET")return new Response(ASSETS["visitor.html"].replace("<title>",iconLinks+"<title>"),{headers:{...base,"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
       if(request.method==="POST")return env.OFFICE.get(env.OFFICE.idFromName("office")).fetch(request);
       return new Response(null,{status:405});
+    }
+    if (path === "/favicon.ico" || path === "/apple-touch-icon.png") {
+      const bytes = Uint8Array.from(atob(ASSETS[path.slice(1)]), c => c.charCodeAt(0));
+      return new Response(bytes, {headers:{...base,
+        "Content-Type":path.endsWith(".ico") ? "image/x-icon" : "image/png",
+        "Cache-Control":"public, max-age=86400"}});
     }
     if (path === "/gate") return handleGate(request, base);
     if (!(await gateOk(request))) {
@@ -1850,7 +1857,7 @@ export default {
       return gatePage(false, base);
     }
     if (path === "/" || path === "/index.html")
-      return new Response(ASSETS["index.html"], {
+      return new Response(ASSETS["index.html"].replace("<title>",iconLinks+"<title>"), {
         headers: { ...base, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
       });
     if(path==="/desktop-atlas")

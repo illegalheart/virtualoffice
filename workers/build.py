@@ -330,7 +330,12 @@ def build_assets():
         assert app.count(old)==1, old
         app=app.replace(old,new)
     app=resource("signin.js")+"\n"+app
+    icons = {}
+    for name in ("favicon.ico", "apple-touch-icon.png"):
+        with open(os.path.join(ROOT, "art", name), "rb") as f:
+            icons[name] = base64.b64encode(f.read()).decode("ascii")
     return {
+        **icons,
         "index.html": open(os.path.join(TEAM, "index.html"), encoding="utf-8").read(),
         "app.js": app,
         "desktop-atlas": "data:image/webp;base64," + base64.b64encode(atlas).decode("ascii"),

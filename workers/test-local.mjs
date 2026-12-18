@@ -644,6 +644,15 @@ eq("gate wrong password 401", [res.status, (await res.text()).includes("パス�
 res = await worker.fetch(new Request(ORIGIN + "/gate", { method: "POST", body: new URLSearchParams({ password: gatePassword }) }), env);
 const gateCookie = (res.headers.get("set-cookie") || "").split(";")[0];
 eq("gate correct password 303+cookie", [res.status, gateCookie.startsWith("dotGate=")], [303, true]);
+for (const [name,mime] of [["favicon.ico","image/x-icon"],["apple-touch-icon.png","image/png"]]){
+  const icon=await worker.fetch(new Request(ORIGIN+"/"+name+"?v=1"),env);
+  eq(name+" public",[icon.status,icon.headers.get("content-type")],[200,mime]);
+  eq(name+" exact",Buffer.from(await icon.arrayBuffer()).equals(readFileSync(new URL("./art/"+name,import.meta.url))),true);
+}
+for (const [path,headers] of [["/",{}],["/",{Cookie:gateCookie}],["/visit",{}]]){
+  const html=await (await worker.fetch(new Request(ORIGIN+path,{headers}),env)).text();
+  eq("icons on "+path,html.includes("/favicon.ico?v=1")&&html.includes("/apple-touch-icon.png?v=1"),true);
+}
 const gated = (path) => worker.fetch(new Request(ORIGIN + path, { headers: { Cookie: gateCookie } }), env);
 res = await gated("/");
 eq("GET / with gate 200 html", [res.status, (await res.text()).includes("ドットオフィス")], [200, true]);

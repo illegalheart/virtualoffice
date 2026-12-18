@@ -18,7 +18,7 @@ paths = [root / s for s in (
     "server/README.md", "workers/OPERATIONS.md")]
 paths.extend(ws / name for name in ("index.js", "wrapper.mjs", "browser.js", "package.json", "LICENSE"))
 paths.extend((ws / "lib").glob("*.js"))
-paths.extend((root / "workers/art").glob("*.png"))
+paths.extend(p for p in (root / "workers/art").glob("*.png") if p.name!="apple-touch-icon.png")
 output = root / "server/dist/virtualoffice.zip"
 output.parent.mkdir(exist_ok=True)
 with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:

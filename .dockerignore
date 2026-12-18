@@ -17,6 +17,7 @@ workers/worker/**
 !workers/art/
 workers/art/**
 !workers/art/*.png
+!workers/art/favicon.ico
 !workers/art/*.webp
 !server/
 server/**
