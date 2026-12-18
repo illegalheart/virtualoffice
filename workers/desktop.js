@@ -1,21 +1,20 @@
 async function openDesktop(target=uid){
  const viewing=target!==uid
- const saved=viewing?await api('viewDesktop',{target}):await api('desktop')
+ const [saved,icons]=await Promise.all([viewing?api('viewDesktop',{target}):api('desktop'),tabletopArt.images()])
  if(viewing&&!person(target)?.deskPublished)return
- const {names,groups:categories,woods,images}=tabletopArt
- const icons=images()
+ const {names,groups:categories,woods}=tabletopArt
  const sample=(kind,x,y,size=1)=>({kind,x,y,size})
  let layout=saved.layout??{wood:0,items:[
   sample(0,750,2400,2),sample(13,2590,2800),sample(20,5010,1050,2),
   sample(19,7300,2500),sample(8,8870,3300,1),sample(16,1290,8150),
   sample(22,4900,8080,2),sample(4,7610,8150)]}
  let rev=saved.rev,original=JSON.stringify(layout),selection=-1,drag=null,category=0,busy=false
- const history=[],W=336,H=144
+ const history=[],W=336,H=144,resolution=3
  const share=saved.shared===true
  modal(viewing?colleague(target)+' さんのデスク':'マイデスク',`<section id="desktopStudio">
   <label class="deskShare"><input type="checkbox" id="shareLayout" ${share?'checked':''}> 保存した配置を社員に公開する</label>
   <div class="woodBar"><span>天板</span>${woods.map(([name,col],i)=>`<button data-wood="${i}" title="${name}"><i style="background:${col}"></i>${name}</button>`).join('')}</div>
-  <canvas width="${W}" height="${H}" id="worktop" tabindex="0" aria-label="天板。小物をドラッグ、または選択して矢印キーで移動"></canvas>
+  <canvas width="${W*resolution}" height="${H*resolution}" id="worktop" tabindex="0" aria-label="天板。小物をドラッグ、または選択して矢印キーで移動"></canvas>
   <div class="objectBar">
    <select id="placedObjects" aria-label="配置済みの小物"></select>
    <div><button id="shrink" aria-label="縮小">−</button><button id="grow" aria-label="拡大">＋</button></div>
@@ -23,7 +22,7 @@ async function openDesktop(target=uid){
    <button id="removePiece">削除</button>
   </div>
   <div class="collectionBar">
-   <select aria-label="小物カテゴリー" id="deskCategory">${categories.map((t,i)=>`<option value="${i}">${t}</option>`).join('')}<option value="-1">すべて</option></select>
+   <select aria-label="小物カテゴリー" id="deskCategory">${categories.map((t,i)=>`<option value="${i}">${t}</option>`).join('')}<option value="-2">新着24種</option><option value="-1">すべて</option></select>
    <input type="search" id="deskSearch" placeholder="全${names.length}種類から探す" aria-label="小物を検索">
    <small id="pieceCount"></small>
   </div>
@@ -34,6 +33,8 @@ async function openDesktop(target=uid){
   </div>
  </section>`)
  const studio=$('desktopStudio'),canvas=$('worktop'),ctx=canvas.getContext('2d'),list=$('placedObjects')
+ ctx.scale(resolution,resolution)
+ ctx.imageSmoothingQuality="high"
  ctx.imageSmoothingEnabled=false
  const clamp=(v,max)=>Math.min(max,Math.max(0,Math.round(v)))
  const current=()=>layout.items[selection]
@@ -61,7 +62,7 @@ async function openDesktop(target=uid){
  }
  function bounds(p){
   const icon=icons[p.kind],scale=[0.85,1.25,1.8][p.size]
-  const w=Math.round(icon.width*scale),h=Math.round(icon.height*scale)
+  const w=Math.round((icon.layoutW)*scale),h=Math.round((icon.layoutH)*scale)
   const dx=W-w-12,dy=H-h-21
   return {w,h,dx,dy,x:6+Math.round(dx*p.x/10000),y:6+Math.round(dy*p.y/10000)}
  }
@@ -69,8 +70,15 @@ async function openDesktop(target=uid){
   wood()
   layout.items.forEach(p=>{
    const {x,y,w,h}=bounds(p)
-   ctx.fillStyle='#37193740';ctx.fillRect(x+1,y+h-2,w,4);ctx.fillRect(x+4,y+h+2,w-6,1)
-   ctx.drawImage(icons[p.kind],x,y,w,h)
+   const icon=icons[p.kind],fit=Math.min(w/icon.width,h/icon.height)
+   const dw=icon.width*fit,dh=icon.height*fit
+   const foot=x+w/2
+   ctx.fillStyle='#3416383d'
+   ctx.beginPath();ctx.ellipse(foot+1,y+h,dw*.49,Math.min(2.3,dh*.09),0,0,2*Math.PI);ctx.fill()
+   ctx.fillStyle='#34163844'
+   ctx.beginPath();ctx.ellipse(foot,y+h-.4,dw*.34,1.1,0,0,2*Math.PI);ctx.fill()
+   ctx.imageSmoothingEnabled=true
+   ctx.drawImage(icon,foot-dw/2,y+h-dh,dw,dh)
   })
   if(current()){
    const {x,y,w,h}=bounds(current())
@@ -123,7 +131,7 @@ async function openDesktop(target=uid){
   category=i
   const clean=t=>t.normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96)).trim()
   const query=clean($('deskSearch').value)
-  const matches=names.map((_,k)=>k).filter(k=>query?clean(names[k]+' '+categories[tabletopArt.category(k)]).includes(query):i===-1||tabletopArt.category(k)===i)
+  const matches=names.map((_,k)=>k).filter(k=>query?clean(names[k]+' '+categories[tabletopArt.category(k)]).includes(query):i===-2?k>=96:i===-1||tabletopArt.category(k)===i)
   $('pieceCount').textContent=matches.length+'件'
   const tray=$('deskShelf')
   tray.replaceChildren()
@@ -131,9 +139,10 @@ async function openDesktop(target=uid){
   if(!matches.length)tray.innerHTML='<small>一致する小物がありません</small>'
   for(const k of matches){
    const btn=document.createElement('button'),preview=document.createElement('canvas')
-   preview.width=48;preview.height=40
-   const icon=icons[k]
-   preview.getContext('2d').drawImage(icon,Math.floor((48-icon.width)/2),Math.floor((40-icon.height)/2))
+   preview.width=144;preview.height=120
+   const icon=icons[k],pen=preview.getContext('2d')
+   pen.imageSmoothingEnabled=false
+   pen.drawImage(icon,Math.floor((144-icon.width)/2),Math.floor((120-icon.height)/2),icon.width,icon.height)
    btn.append(preview,names[k])
    btn.onclick=()=>{
     if(layout.items.length>=40){$('layoutStatus').textContent='40個までです';return}

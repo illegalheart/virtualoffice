@@ -8,6 +8,7 @@
 - dist/metadata.json は KV namespace id を引数で受け取る
 使い方: python3 build.py <kv_namespace_id>
 """
+import base64
 import hashlib
 import json
 import os
@@ -305,13 +306,20 @@ def build_assets():
     desk_button="""<button class="wide deskLaunch" onclick="opRun(openDesktop)">🪴 マイデスクを飾る</button>"""
     app=app.replace("modal('自分の設定',roleBadge(x)+", "modal('自分の設定',roleBadge(x)+'"+desk_button+"'+")
     app=app.replace('onclick="settings()">自分の設定</button>', 'onclick="settings()">自分の設定</button>'+desk_button)
-    app=resource("desktop-art.js")+"\n"+resource("desktop.js")+"\n"+app
+    with open(os.path.join(ROOT, "art", "desktop-hd.webp"), "rb") as f:
+        atlas = f.read()
+    regions = json.loads(resource("desktop-regions.json"))
+    assert len(regions) == 120 and all(len(r)==6 for r in regions)
+    art = resource("desktop-art.js").replace("/*DESK_REGIONS*/[]", json.dumps(regions))
+    art = art.replace("DESK_HASH", hashlib.sha256(atlas).hexdigest()[:16])
+    app=art+"\n"+resource("desktop.js")+"\n"+app
     app=resource("operations.js")+"\n"+app
     app=resource("collaboration.js")+"\n"+app
     app=resource("notifications.js")+"\n"+app
     return {
         "index.html": open(os.path.join(TEAM, "index.html"), encoding="utf-8").read(),
         "app.js": app,
+        "desktop-atlas": "data:image/webp;base64," + base64.b64encode(atlas).decode("ascii"),
         "visitor.html": resource("visitor.html"),
         "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css") + resource("operations.css") + resource("desktop.css"),
     }

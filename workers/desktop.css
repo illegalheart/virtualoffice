@@ -57,3 +57,5 @@ dialog:has(#desktopStudio){width:880px;padding:20px;max-height:95dvh}
  #deskCategory{width:110px}
  #desktopStudio .deskShare{font-size:12px}
 }
+
+#worktop,#deskShelf canvas{image-rendering:auto}

@@ -941,7 +941,7 @@ export class Office {
     const {wood,items}=b.layout;
     check(Array.isArray(items)&&items.length<=40,"小物は40個まで配置できます");
     const layout={wood:num(wood,4),items:items.map(({kind,x,y,size})=>({
-      kind:num(kind,96),x:num(x,10001),y:num(y,10001),size:num(size,3)
+      kind:num(kind,120),x:num(x,10001),y:num(y,10001),size:num(size,3)
     }))};
     this.run("INSERT OR REPLACE INTO desktops VALUES(?,?,?)",uid,rev+1,JSON.stringify(layout));
     const shared=b.shared===true;
@@ -1745,6 +1745,8 @@ export default {
       return new Response(ASSETS["index.html"], {
         headers: { ...base, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
       });
+    if(path==="/desktop-atlas")
+      return new Response(ASSETS["desktop-atlas"],{headers:{...base,"Content-Type":"text/plain; charset=us-ascii","Cache-Control":"private, max-age=31536000, immutable"}});
     if (path === "/app.js" || path === "/style.css")
       return new Response(ASSETS[path.slice(1)], {
         headers: {
