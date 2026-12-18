@@ -1,0 +1,199 @@
+async function openDesktop(){
+ const saved=await api('desktop')
+ const {names,groups:categories,woods,images}=tabletopArt
+ const icons=images()
+ const sample=(kind,x,y,size=1)=>({kind,x,y,size})
+ let layout=saved.layout??{wood:0,items:[
+  sample(0,750,2400,2),sample(12,2590,2800),sample(20,5010,1050,2),
+  sample(19,7300,2500),sample(8,8870,3300,1),sample(16,1290,8150),
+  sample(22,4900,8080,2),sample(4,7610,8150)]}
+ let rev=saved.rev,original=JSON.stringify(layout),selection=-1,drag=null,category=0,busy=false
+ const history=[],W=336,H=144
+ modal('マイデスク',`<section id="desktopStudio">
+  <div class="woodBar"><span>天板</span>${woods.map(([name,col],i)=>`<button data-wood="${i}" title="${name}"><i style="background:${col}"></i>${name}</button>`).join('')}</div>
+  <canvas width="${W}" height="${H}" id="worktop" tabindex="0" aria-label="天板。小物をドラッグ、または選択して矢印キーで移動"></canvas>
+  <div class="objectBar">
+   <select id="placedObjects" aria-label="配置済みの小物"></select>
+   <div><button id="shrink" aria-label="縮小">−</button><button id="grow" aria-label="拡大">＋</button></div>
+   <div><button id="deskBack">背面へ</button><button id="deskFront">前面へ</button></div>
+   <button id="removePiece">削除</button>
+  </div>
+  <div class="collectionBar">${categories.map((t,i)=>`<button data-cat="${i}">${t}</button>`).join('')}</div>
+  <div id="deskShelf"></div>
+  <small>小物をタップして追加。天板の上でドラッグするか、選んでから置きたい場所をタップします。</small>
+  <div class="deskActions"><button id="undoPiece">↶ 元に戻す</button><button id="clearPieces">全て外す</button>
+   <small id="layoutStatus" role="status"></small><button class="primary" id="saveLayout">配置を保存</button>
+  </div>
+ </section>`)
+ const studio=$('desktopStudio'),canvas=$('worktop'),ctx=canvas.getContext('2d'),list=$('placedObjects')
+ ctx.imageSmoothingEnabled=false
+ const clamp=(v,max)=>Math.min(max,Math.max(0,Math.round(v)))
+ const current=()=>layout.items[selection]
+ function wood(){
+  const [,base,light,shine,grain,side,dark]=woods[layout.wood]
+  const rect=(x,y,w,h,color)=>{ctx.fillStyle=color;ctx.fillRect(x,y,w,h)}
+  let seed=82
+  const rnd=n=>{seed=(seed*16807)%2147483647;return seed%n}
+  rect(0,0,W,H,dark)
+  rect(1,1,W-2,H-2,side)
+  for(let y=2;y<135;y+=22){
+   rect(2,y,W-4,22,base)
+   rect(2,y,W-4,1,light)
+   for(let j=0;j<55;j++){
+    const x=rnd(W-5)+2,v=rnd(19)+y+2,w=Math.min(3+rnd(30),W-x-2)
+    rect(x,v,w,1,j%5?light:grain)
+    if(j%8===1)rect(x+1,v+1,Math.floor(w*.5),1,light)
+   }
+   rect(2,y+21,W-4,1,grain)
+  }
+  rect(2,2,2,132,shine);rect(W-4,2,2,132,grain)
+  rect(2,2,W-4,1,shine);rect(2,133,W-4,2,shine)
+  rect(1,135,W-2,2,grain);rect(1,137,W-2,1,dark)
+  rect(1,138,W-2,1,grain);rect(2,142,W-4,1,dark)
+ }
+ function bounds(p){
+  const icon=icons[p.kind],scale=[0.85,1.25,1.8][p.size]
+  const w=Math.round(icon.width*scale),h=Math.round(icon.height*scale)
+  const dx=W-w-12,dy=H-h-21
+  return {w,h,dx,dy,x:6+Math.round(dx*p.x/10000),y:6+Math.round(dy*p.y/10000)}
+ }
+ function draw(){
+  wood()
+  layout.items.forEach(p=>{
+   const {x,y,w,h}=bounds(p)
+   ctx.fillStyle='#37193740';ctx.fillRect(x+1,y+h-2,w,4);ctx.fillRect(x+4,y+h+2,w-6,1)
+   ctx.drawImage(icons[p.kind],x,y,w,h)
+  })
+  if(current()){
+   const {x,y,w,h}=bounds(current())
+   for(const col of ['#fff','#413bbb']){
+    ctx.strokeStyle=col;ctx.lineWidth=col==='#fff'?2:1
+    ctx.strokeRect(x-2.5,y-2.5,w+5,h+5)
+   }
+  }
+ }
+ function refresh(){
+  draw()
+  list.replaceChildren(new Option('配置済み '+layout.items.length+'/40',-1))
+  layout.items.forEach((p,i)=>list.add(new Option((i+1)+' ・ '+names[p.kind],i)))
+  list.value=selection
+  for(const el of studio.querySelectorAll('[data-wood]'))el.setAttribute('aria-pressed',+el.dataset.wood===layout.wood)
+  const p=current()
+  $('shrink').disabled=!p||p.size===0
+  $('grow').disabled=!p||p.size===2
+  $('deskBack').disabled=!p||selection===0
+  $('deskFront').disabled=!p||selection===layout.items.length-1
+  $('removePiece').disabled=!p
+  $('clearPieces').disabled=!layout.items.length
+  $('undoPiece').disabled=!history.length
+  const dirty=JSON.stringify(layout)!==original
+  $('layoutStatus').textContent=busy?'保存中…':dirty?'未保存':rev?'保存済み':'配置例'
+  $('saveLayout').disabled=busy||(!dirty&&rev>0)
+ }
+ function checkpoint(){
+  history.push({layout:structuredClone(layout),selection})
+  if(history.length>60)history.shift()
+ }
+ function place(x,y){
+  const p=current(),{dx,dy}=bounds(p)
+  p.x=clamp((x-6)*10000/dx,10000)
+  p.y=clamp((y-6)*10000/dy,10000)
+ }
+ function shelf(i){
+  category=i
+  for(const el of studio.querySelectorAll('[data-cat]'))el.setAttribute('aria-pressed',+el.dataset.cat===category)
+  const tray=$('deskShelf')
+  tray.replaceChildren()
+  for(let k=i*4;k<i*4+4;k++){
+   const btn=document.createElement('button'),preview=document.createElement('canvas')
+   preview.width=48;preview.height=34
+   const icon=icons[k]
+   preview.getContext('2d').drawImage(icon,Math.floor((48-icon.width)/2),Math.floor((34-icon.height)/2))
+   btn.append(preview,names[k])
+   btn.onclick=()=>{
+    if(layout.items.length>=40){$('layoutStatus').textContent='40個までです';return}
+    checkpoint()
+    let pos=[5000,5000],best=-1
+    for(const x of [5000,3000,7000,1000,9000])for(const y of [5000,1500,8500]){
+     const dist=Math.min(...layout.items.map(p=>Math.hypot(2*(p.x-x),p.y-y)))
+     if(dist>best){best=dist;pos=[x,y]}
+    }
+    selection=layout.items.push(sample(k,...pos))-1
+    refresh()
+   }
+   tray.append(btn)
+  }
+ }
+ for(const btn of studio.querySelectorAll('[data-cat]'))btn.onclick=()=>shelf(+btn.dataset.cat)
+ for(const btn of studio.querySelectorAll('[data-wood]'))btn.onclick=()=>{
+  if(layout.wood!==+btn.dataset.wood){checkpoint();layout.wood=+btn.dataset.wood;refresh()}
+ }
+ list.onchange=()=>{selection=+list.value;refresh();canvas.focus({preventScroll:true})}
+ function reorder(front){
+  if(!current())return
+  checkpoint()
+  const [p]=layout.items.splice(selection,1)
+  selection=front?layout.items.length:0
+  layout.items.splice(selection,0,p);refresh()
+ }
+ $('deskFront').onclick=()=>reorder(true)
+ $('deskBack').onclick=()=>reorder(false)
+ $('shrink').onclick=()=>{checkpoint();current().size--;refresh()}
+ $('grow').onclick=()=>{checkpoint();current().size++;refresh()}
+ $('removePiece').onclick=()=>{checkpoint();layout.items.splice(selection,1);selection=-1;refresh()}
+ $('clearPieces').onclick=()=>{checkpoint();layout.items=[];selection=-1;refresh()}
+ $('undoPiece').onclick=()=>{const old=history.pop();layout=old.layout;selection=old.selection;refresh()}
+ function point(e){
+  const rect=canvas.getBoundingClientRect()
+  return {x:(e.clientX-rect.left)*W/rect.width,y:(e.clientY-rect.top)*H/rect.height}
+ }
+ canvas.onpointerdown=e=>{
+  if(drag||e.button!==0||!e.isPrimary)return
+  const {x,y}=point(e)
+  const hit=layout.items.findLastIndex(p=>{
+   const b=bounds(p)
+   return x>=b.x&&x<b.x+b.w&&y>=b.y&&y<b.y+b.h
+  })
+  if(hit>=0)selection=hit
+  if(!current())return
+  const b=bounds(current())
+  drag={id:e.pointerId,x:hit>=0?x-b.x:b.w/2,y:hit>=0?y-b.y:b.h/2,moved:hit<0}
+  canvas.setPointerCapture(e.pointerId)
+  if(hit<0){checkpoint();place(x-drag.x,y-drag.y)}
+  refresh()
+ }
+ canvas.onpointermove=e=>{
+  if(!drag||e.pointerId!==drag.id||!current())return
+  const {x,y}=point(e)
+  if(!drag.moved){checkpoint();drag.moved=true}
+  place(x-drag.x,y-drag.y);draw()
+ }
+ canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=e=>{
+  if(e.pointerId===drag?.id){drag=null;refresh()}
+ }
+ canvas.onkeydown=e=>{
+  if(e.key==='Escape'&&current()){e.preventDefault();selection=-1;refresh();return}
+  if(!current())return
+  if(e.key==='Delete'){e.preventDefault();$('removePiece').click();return}
+  const delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key]
+  if(!delta)return
+  e.preventDefault()
+  if(!e.repeat)checkpoint()
+  const {x,y}=bounds(current()),step=e.shiftKey?5:1
+  place(x+delta[0]*step,y+delta[1]*step);refresh()
+ }
+ $('saveLayout').onclick=async()=>{
+  busy=true;refresh()
+  try{
+   const v=await api('saveDesktop',{layout,rev})
+   rev=v.rev;original=JSON.stringify(v.layout);selection=-1
+   if(studio.isConnected)toast('デスクの配置を保存しました')
+  }catch(e){alert(e.message)}
+  finally{busy=false;if(studio.isConnected)refresh()}
+ }
+ function canClose(){return !busy&&(JSON.stringify(layout)===original||confirm('未保存の変更を破棄しますか？'))}
+ box.querySelector('.x').onclick=()=>{if(canClose())box.close()}
+ box.oncancel=e=>{if(studio.isConnected&&!canClose())e.preventDefault()}
+ box.addEventListener('close',()=>{box.oncancel=null},{once:true})
+ shelf(0);refresh()
+}

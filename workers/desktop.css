@@ -1,0 +1,32 @@
+dialog:has(#desktopStudio){width:880px;padding:20px;max-height:95dvh}
+#desktopStudio{display:grid;gap:12px;min-width:0;margin-top:8px}
+#desktopStudio :is(button,select){padding:8px 11px;line-height:1.35;font-size:13px}
+#desktopStudio button[aria-pressed=true]{background:#e6edff;color:#323996;box-shadow:inset 0 0 0 1px #5662cd;border-color:#5662cd}
+#desktopStudio :is(.woodBar,.objectBar,.collectionBar,.deskActions),.objectBar div{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.woodBar span{font-weight:700;margin-right:4px}
+.woodBar i{display:inline-block;width:14px;height:14px;vertical-align:-2px;border-radius:4px;border:1px solid #58442b44;margin-right:5px}
+#worktop{width:100%;display:block;touch-action:none;cursor:grab;image-rendering:pixelated;box-shadow:0 5px 0 #182d4910}
+#worktop:active{cursor:grabbing}
+#placedObjects{margin-right:auto;min-width:0}
+#removePiece:not(:disabled){color:#ac3852}
+#desktopStudio .collectionBar{border-top:1px solid #dce4f1;padding-top:12px}
+#desktopStudio .collectionBar button{border-color:transparent;flex:auto}
+#deskShelf{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#desktopStudio #deskShelf button{display:grid;place-items:center;background:#f3f6fd;gap:4px}
+#desktopStudio #deskShelf button:hover{background:#e7efff;border-color:#6366c8}
+#deskShelf canvas{width:min(96px,100%);image-rendering:pixelated}
+#desktopStudio small{color:#536380;font-size:12px}
+#layoutStatus{margin-left:auto}
+#desktopStudio #saveLayout{padding:10px 20px}
+@media(max-width:620px){
+ dialog:has(#desktopStudio){padding:12px}
+ #desktopStudio{gap:9px}
+ #desktopStudio :is(button,select),#desktopStudio #saveLayout{font-size:12px;padding:7px 5px}
+ #desktopStudio :is(.objectBar,.collectionBar,.woodBar,.deskActions),.objectBar div{gap:4px}
+ #desktopStudio .woodBar span{display:none}
+ #desktopStudio .woodBar button{flex:auto}
+ #desktopStudio #deskShelf button{font-size:11px;padding:6px 1px}
+ #deskShelf{gap:4px}
+ #placedObjects{flex:auto;max-width:140px}
+ #desktopStudio .collectionBar{display:grid;grid-template-columns:repeat(3,1fr)}
+}
