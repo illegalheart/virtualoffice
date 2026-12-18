@@ -677,13 +677,13 @@ eq("forged gate cookie 401", res.status, 401);
  await call("register",{email:"b@example.com",name:"Member",password,code});
  const member=session;
  {
-   const item={kind:23,x:10000,y:0,size:2},layout={wood:3,items:[item,{...item,x:1873}]};
+   const item={kind:95,x:10000,y:0,size:2},layout={wood:3,items:[item,{...item,x:1873}]};
    const save=(rev,items,wood=3)=>call("saveDesktop",{rev,layout:{wood,items}});
    eq("initial desktop",await call("desktop"),{rev:0,shared:false,layout:null});
    eq("personal desktop saved",await save(0,layout.items),{rev:1,shared:false,layout});
    eq("stale desktop rejected",await save(0,[]),400);
    eq("invalid finish rejected",await save(1,[],4),400);
-   for(const bad of [{x:-1},{y:10001},{kind:24},{size:3},{x:1.5}])
+   for(const bad of [{x:-1},{y:10001},{kind:96},{size:3},{x:1.5}])
      eq("invalid desktop field "+JSON.stringify(bad),await save(1,[{...item,...bad}]),400);
    eq("desktop item cap",await save(1,Array(41).fill(item)),400);
    session=root;

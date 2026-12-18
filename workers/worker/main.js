@@ -941,7 +941,7 @@ export class Office {
     const {wood,items}=b.layout;
     check(Array.isArray(items)&&items.length<=40,"小物は40個まで配置できます");
     const layout={wood:num(wood,4),items:items.map(({kind,x,y,size})=>({
-      kind:num(kind,24),x:num(x,10001),y:num(y,10001),size:num(size,3)
+      kind:num(kind,96),x:num(x,10001),y:num(y,10001),size:num(size,3)
     }))};
     this.run("INSERT OR REPLACE INTO desktops VALUES(?,?,?)",uid,rev+1,JSON.stringify(layout));
     const shared=b.shared===true;

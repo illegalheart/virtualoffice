@@ -22,7 +22,11 @@ async function openDesktop(target=uid){
    <div><button id="deskBack">背面へ</button><button id="deskFront">前面へ</button></div>
    <button id="removePiece">削除</button>
   </div>
-  <div class="collectionBar">${categories.map((t,i)=>`<button data-cat="${i}">${t}</button>`).join('')}</div>
+  <div class="collectionBar">
+   <select aria-label="小物カテゴリー" id="deskCategory">${categories.map((t,i)=>`<option value="${i}">${t}</option>`).join('')}<option value="-1">すべて</option></select>
+   <input type="search" id="deskSearch" placeholder="全${names.length}種類から探す" aria-label="小物を検索">
+   <small id="pieceCount"></small>
+  </div>
   <div id="deskShelf"></div>
   <small>小物をタップして追加。天板の上でドラッグするか、選んでから置きたい場所をタップします。</small>
   <div class="deskActions"><button id="undoPiece">↶ 元に戻す</button><button id="clearPieces">全て外す</button>
@@ -117,14 +121,19 @@ async function openDesktop(target=uid){
  }
  function shelf(i){
   category=i
-  for(const el of studio.querySelectorAll('[data-cat]'))el.setAttribute('aria-pressed',+el.dataset.cat===category)
+  const clean=t=>t.normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96)).trim()
+  const query=clean($('deskSearch').value)
+  const matches=names.map((_,k)=>k).filter(k=>query?clean(names[k]+' '+categories[tabletopArt.category(k)]).includes(query):i===-1||tabletopArt.category(k)===i)
+  $('pieceCount').textContent=matches.length+'件'
   const tray=$('deskShelf')
   tray.replaceChildren()
-  for(let k=i*4;k<i*4+4;k++){
+  tray.scrollTop=0
+  if(!matches.length)tray.innerHTML='<small>一致する小物がありません</small>'
+  for(const k of matches){
    const btn=document.createElement('button'),preview=document.createElement('canvas')
-   preview.width=48;preview.height=34
+   preview.width=48;preview.height=40
    const icon=icons[k]
-   preview.getContext('2d').drawImage(icon,Math.floor((48-icon.width)/2),Math.floor((34-icon.height)/2))
+   preview.getContext('2d').drawImage(icon,Math.floor((48-icon.width)/2),Math.floor((40-icon.height)/2))
    btn.append(preview,names[k])
    btn.onclick=()=>{
     if(layout.items.length>=40){$('layoutStatus').textContent='40個までです';return}
@@ -140,7 +149,8 @@ async function openDesktop(target=uid){
    tray.append(btn)
   }
  }
- for(const btn of studio.querySelectorAll('[data-cat]'))btn.onclick=()=>shelf(+btn.dataset.cat)
+ $('deskCategory').onchange=e=>{$('deskSearch').value='';shelf(+e.target.value)}
+ $('deskSearch').oninput=e=>{$('deskCategory').value=e.target.value.trim()?-1:category;shelf(category)}
  for(const btn of studio.querySelectorAll('[data-wood]'))btn.onclick=()=>{
   if(layout.wood!==+btn.dataset.wood){checkpoint();layout.wood=+btn.dataset.wood;refresh()}
  }
