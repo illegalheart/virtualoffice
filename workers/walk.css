@@ -35,7 +35,7 @@
 #room .talkBar form button{flex:0 0 auto}
 @media(max-width:600px){
  .talkBar{padding:6px}
- #room .quick button{padding:5px;width:calc(12.5% - 5px)}
+ #room .quick button:not(.areaButton){padding:5px 0;width:calc(12.5% - 5px)}
  #stage.playSpace .bubble,#stage.playSpace .bubble b{font-size:8px}
  #stage.playSpace .bubble small{display:none}
 }
@@ -71,6 +71,9 @@
 .areaInput input{min-width:0;flex:1}
 #areaLink a{display:block;font-weight:bold;margin:6px 0}
 .talkBar .areaButton{background:#e1f8ef;color:#096053;border-color:#57bca6;font-size:13px}
+@media(max-width:760px){
+ #room .quick .areaButton{flex:0 0 100%;width:100%;min-height:40px;white-space:nowrap}
+}
 .quickProfile{display:flex;flex-wrap:wrap;align-items:end;gap:8px;border-top:1px solid #dfe7f3;margin-top:8px;padding-top:8px}
 .quickProfile label{display:grid;gap:4px;min-width:0;margin:0;flex:1 1 200px;font-size:12px;color:#344d70}
 .quickProfile label:first-child{flex:2 1 200px}
