@@ -914,5 +914,97 @@ eq("forged gate cookie 401", res.status, 401);
  }finally{globalThis.fetch=prev}
 }
 
+// Real settings and queue, fake transport only. No mail leaves this test.
+{
+ const old=globalThis.fetch,lab=makeOffice().office,out=[];
+ let session="",ok=true;
+ globalThis.fetch=async (url,options)=>{
+   if(url!=="https://api.resend.com/emails")throw Error("Unexpected URL");
+   out.push({...JSON.parse(options.body),key:options.headers["Idempotency-Key"]});
+   return Response.json({id:"test"},{status:ok?200:503});
+ };
+ const call=async(op,params={})=>{
+   const r=await lab.fetch(new Request(ORIGIN+"/api",{method:"POST",headers:{Origin:ORIGIN,Cookie:session,"Content-Type":"application/json"},body:JSON.stringify({op,...params})}));
+   if(op==="register"&&r.ok)session=r.headers.get("set-cookie").split(";")[0];
+   return r.ok?r.json():r.status;
+ };
+ const flush=async()=>{lab.run("UPDATE mail_queue SET due=?",Date.now()-1);await lab.alarm()};
+ const queued=()=>lab.one("SELECT count(*) n FROM mail_queue").n;
+ try{
+  eq("no anonymous mail settings",await call("mailSettings"),401);
+  await call("register",{name:"Owner",email:"one@example.org",password:"Strong-test-1234",code:setupCode});
+  const owner=session,code=(await call("invite",{g:0})).code;
+  session="";
+  await call("register",{name:"Member",email:"two@example.org",password:"Strong-test-2345",code});
+  const member=session;
+  eq("email defaults off",(await call("mailSettings")).enabled,false);
+  eq("own alias forbidden",await call("myLabel",{target:1,value:"Me"}),400);
+  eq("long alias forbidden",await call("myLabel",{target:0,value:"x".repeat(33)}),400);
+  const renamed=await call("myLabel",{target:0,value:"先生"});
+  eq("private label for me",renamed.myNames[0],"先生");
+  eq("canonical unchanged",renamed.people[0].name,"Owner");
+  session=owner;
+  eq("not exposed to target or master",JSON.stringify(await call("state")).includes("先生"),false);
+  session=member;
+  eq("saved label persists",(await call("state")).myNames[0],"先生");
+  eq("reset label",(await call("myLabel",{target:0,value:""})).myNames,{});
+  const pref={custom:true,address:"extra@example.net",mask:15};
+  eq("no provider draft",(await call("mailSave",pref)).ready,false);
+  eq("draft privately stored",(await call("mailSettings")).address,pref.address);
+  eq("reject invalid recipient",await call("mailSave",{...pref,address:"a@example.net,other@example.net"}),400);
+  Object.assign(lab.env,{RESEND_API_KEY:"mock",MAIL_FROM:"alerts@example.org",MAIL_ORIGIN:"https://example.org"});
+  eq("start verification",(await call("mailSave",pref)).pending,true);
+  eq("verification destination",out[0]?.to,[pref.address]);
+  eq("resend throttle",await call("mailSave",pref),400);
+  const otp=out[0].text.match(/[0-9]{8}/)[0];
+  eq("wrong code",await call("mailConfirm",{code:"x"}),400);
+  session=owner;
+  const send=kind=>call("send",{to:1,kind,text:"PRIVATE"});
+  await send("chat");
+  eq("no alerts until verified",queued(),0);
+  eq("private mail not in state",JSON.stringify(await call("state")).includes(pref.address),false);
+  eq("other user cannot confirm",await call("mailConfirm",{code:otp}),400);
+  session=member;
+  eq("confirm target",(await call("mailConfirm",{code:otp})).verified,true);
+  eq("single use code",await call("mailConfirm",{code:otp}),400);
+  session=owner;
+  await send("chat");await send("reply");await send("note");
+  await call("collaborate",{action:"pin",to:1,text:"PRIVATE"});
+  await call("group",{group:0,text:"PRIVATE"});
+  eq("one digest queued",queued(),1);
+  await lab.flushMail();
+  eq("no early delivery",out.length,1);
+  ok=false;
+  await flush();
+  eq("retry pending",queued(),1);
+  ok=true;
+  await flush();
+  eq("idempotent retry",out[1].key,out[2].key);
+  eq("digest accepted",queued(),0);
+  eq("all types",out[2].text.split("\n").slice(0,4),["付箋 1件","伝言 1件","個別チャット・返信 2件","グループチャット 1件"]);
+  eq("body excluded",out[2].text.includes("PRIVATE"),false);
+  session=member;
+  await call("mailSave",{...pref,mask:2});
+  session=owner;
+  await send("chat");
+  eq("muted chat skipped",queued(),0);
+  await send("note");
+  eq("note selected",queued(),1);
+  session=member;
+  eq("pause keeps destination",(await call("mailPause")).address,pref.address);
+  eq("pause clears queue",queued(),0);
+  session=owner;
+  await send("note");
+  eq("paused member excluded",queued(),0);
+  session=member;
+  await call("mailOff");
+  eq("revocation drops queue",queued(),0);
+  session=owner;
+  eq("login email resolved",(await call("mailSave",{custom:false,address:pref.address,mask:1})).pending,true);
+  eq("server selects login address",out.at(-1).to,["one@example.org"]);
+  lab.run("UPDATE mail_challenge SET exp=1");
+  eq("expired code",await call("mailConfirm",{code:out.at(-1).text.match(/[0-9]{8}/)[0]}),400);
+ }finally{globalThis.fetch=old}
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

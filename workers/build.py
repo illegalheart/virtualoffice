@@ -329,6 +329,24 @@ def build_assets():
     ]:
         assert app.count(old)==1, old
         app=app.replace(old,new)
+    app=app.replace("modal('自分の設定',roleBadge(x)+", "modal('自分の設定',roleBadge(x)+opBtn('メール通知','mailPanel()')+")
+    # Personal labels are for communication views only. Preserve legal names in admin forms.
+    for old,new in [
+        ("function display(x){return x.nick||","function display(x){return myLabel(x)||x.nick||"),
+        ("[x.name,x.nick,whereabouts(x)]","[myLabel(x),x.name,x.nick,whereabouts(x)]"),
+        ("esc(x.name)+(x.nick?", "esc(memberLabel(x))+(!myLabel(x)&&x.nick?"),
+        ("esc(sel.name)+(sel.nick?", "esc(memberLabel(sel))+(!myLabel(sel)&&sel.nick?"),
+        ("esc(sel2.name)", "esc(memberLabel(sel2))"),
+        ("(x.nick||x.name)+' · '","(myLabel(x)||x.nick||x.name)+' · '"),
+        ("""title="'+esc(x.name)+'""","""title="'+esc(memberLabel(x))+'"""),
+        ("person(m.src).name","memberLabel(person(m.src))"),
+        ("person(m.src)?.name","memberLabel(person(m.src))"),
+        ("esc(person(i).name)","esc(memberLabel(person(i)))"),
+        ("esc(person(id).name)+' さんの指定先","esc(memberLabel(person(id)))+' さんの指定先"),
+    ]:
+        assert old in app,old
+        app=app.replace(old,new)
+    app=resource("mail.js")+chr(10)+app
     app=resource("signin.js")+"\n"+app
     icons = {}
     for name in ("favicon.ico", "apple-touch-icon.png"):

@@ -1,3 +1,34 @@
+// Never change person.name or person.nick. Those are shared profile fields.
+function myLabel(x){return x&&x.id!==uid&&!x.deleted?data.myNames?.[x.id]||'':''}
+function memberLabel(x){return myLabel(x)||x?.name}
+function editMyLabel(id){
+ const x=person(id)
+ if(!x||id===uid||x.deleted)return
+ modal('表示名の変更',`<form id=myLabelForm class=ops>
+  <div class=quote>本人の名前　${esc(x.name)}${x.nick?'（'+esc(x.nick)+'）':''}</div>
+  <label>自分だけの表示名<input type=text id=myLabelInput autocomplete=off maxlength=32 placeholder="表示したい名前を入力"></label>
+  <small>自分の画面だけに表示されます。相手には通知されません。<span id=myLabelCount></span></small>
+  <button class=primary>保存</button>
+  <button type=button id=resetMyLabel>元の表示に戻す</button>
+ </form>`)
+ const input=$('myLabelInput'),form=$('myLabelForm')
+ input.value=myLabel(x)
+ input.oninput=()=>{$('myLabelCount').textContent=input.value.length+'/32'}
+ input.oninput()
+ input.focus()
+ input.select()
+ $('resetMyLabel').onclick=()=>{input.value='';form.requestSubmit()}
+ form.onsubmit=e=>{
+  e.preventDefault()
+  const value=input.value.trim()
+  opRun(async()=>{
+   await update('myLabel',{target:id,value})
+   if(!form.isConnected)return
+   box.close()
+   toast(value?'自分だけの表示名を保存しました':'元の表示に戻しました')
+  },e.submitter)
+ }
+}
 function roomTitle(key){
  const shared=SHARED.find(s=>key==='s:'+s.id)
  if(shared)return shared.label
@@ -9,9 +40,9 @@ function whereabouts(x){
 }
 function collabButtons(id){
  const visit=person(id)?.deskPublished&&!person(id)?.suspended?opBtn('🪴 デスクを見る','openDesktop('+id+')'):''
- return visit+'<div class="together"><button onclick="inviteForm('+id+')">🚶 一緒に移動</button><button onclick="noteForm('+id+')">📌 付箋を残す</button></div>'
+ return '<button class=wide onclick="editMyLabel('+id+')">表示名を変更（自分だけ）</button>'+visit+'<div class="together"><button onclick="inviteForm('+id+')">🚶 一緒に移動</button><button onclick="noteForm('+id+')">📌 付箋を残す</button></div>'
 }
-function colleague(id){return esc(person(id)?.name||'退職者')}
+function colleague(id){return esc(memberLabel(person(id))||'退職者')}
 function inviteForm(id,key=''){
  const rooms=SHARED.map(s=>'s:'+s.id)
  groups.forEach((name,i)=>{
@@ -27,7 +58,7 @@ function inviteForm(id,key=''){
  modal('🚶 一緒に移動',`<label>行き先<select class=wide id=travelRoom ${key?'disabled':''}>${options}</select></label>
  <input class=wide type=search id=peerFilter placeholder="名前・部署で絞り込み">
  <div class=row><button id=peerAll>表示中を選択</button><button id=peerNone>選択を解除</button><strong id=peerCount></strong></div>
- <div id=travelPeers>${peers.map(x=>`<label><input type=checkbox value="${x.id}" ${x.id===id?'checked':''}> <span>${esc(x.name)}<small>${esc(groups[x.g])}</small></span>${status(x)}</label>`).join('')}</div>
+ <div id=travelPeers>${peers.map(x=>`<label><input type=checkbox value="${x.id}" ${x.id===id?'checked':''}> <span>${esc(memberLabel(x))}<small>${esc(groups[x.g])}</small></span>${status(x)}</label>`).join('')}</div>
  <p>最大40人まで。あなたは送信時に移動し、相手は各自の承諾後に移動します。10分後またはあなたの退出時に終了します。</p>
  <button class="wide primary" id=inviteSelected>移動して誘う</button>`)
  const boxes=[...$('travelPeers').querySelectorAll('input')]
@@ -37,7 +68,7 @@ function inviteForm(id,key=''){
    const p=person(+el.value)
    el.disabled=spotKey(p)===$('travelRoom').value
    if(el.disabled)el.checked=false
-   el.parentElement.hidden=!norm(p.name+' '+groups[p.g]+' '+(p.nick||'')).includes(norm($('peerFilter').value))
+   el.parentElement.hidden=!norm(myLabel(p)+' '+p.name+' '+groups[p.g]+' '+(p.nick||'')).includes(norm($('peerFilter').value))
   }
   const n=chosen().length
   $('peerCount').textContent=n+'人選択'
@@ -142,7 +173,7 @@ function checkWatch(){
   const fresh=ready.filter(w=>!announcedWait.has(w.ready+'-'+w.target))
   announcedWait=new Set(ready.map(w=>w.ready+'-'+w.target))
   try{sessionStorage.setItem(localKey,JSON.stringify([...announcedWait]))}catch{}
-  if(fresh.length)toast((fresh.length===1?person(fresh[0].target).name+' さん':fresh.length+'人')+'が連絡可能になりました',watchList,'空き待ちを確認')
+  if(fresh.length)toast((fresh.length===1?memberLabel(person(fresh[0].target))+' さん':fresh.length+'人')+'が連絡可能になりました',watchList,'空き待ちを確認')
  }
  if(box.open&&$('waitingList'))watchList()
 }

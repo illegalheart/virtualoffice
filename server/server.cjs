@@ -59,6 +59,9 @@ const ctx = {
 }
 const env={
   RUNTIME:'node',
+  RESEND_API_KEY:process.env.RESEND_API_KEY,
+  MAIL_FROM:process.env.MAIL_FROM,
+  MAIL_ORIGIN:process.env.MAIL_ORIGIN||origin,
   ...Object.fromEntries(Object.entries(process.env).filter(([k])=>k.startsWith('OAUTH_'))),
   OFFICE:{idFromName:name=>name,get:()=>office},
   IMAGES:{async get(key){
@@ -79,6 +82,7 @@ async function start(){
   const {default:worker,Office}=await import('../workers/dist/office.mjs')
   office=new Office(ctx,env)
   await ready
+  if(office.mailReady()&&office.one("SELECT k FROM mail_queue LIMIT 1"))await office.ensureAlarm()
   const server=http.createServer(async(req,res)=>{
     try {
       if(req.url==='/health'){res.writeHead(200,{'Cache-Control':'no-store'});return res.end('ok')}

@@ -189,8 +189,15 @@ export class Office {
       "visits(id INTEGER PRIMARY KEY AUTOINCREMENT,issuer INTEGER,room TEXT,label TEXT,exp INTEGER,pass TEXT UNIQUE,client TEXT UNIQUE,revoked INTEGER)",
       "reception(id INTEGER PRIMARY KEY,visit INTEGER,speaker TEXT,body TEXT,at INTEGER)",
       "daily(date TEXT PRIMARY KEY,hits INTEGER)",
+      "private_names(viewer INTEGER,target INTEGER,label TEXT,PRIMARY KEY(viewer,target))",
+      "mail_settings(uid INTEGER PRIMARY KEY,address TEXT,custom INTEGER,mask INTEGER,verified INTEGER,failed INTEGER,enabled INTEGER)",
+      "mail_queue(k TEXT PRIMARY KEY,uid INTEGER,counts TEXT,g INTEGER,due INTEGER,tries INTEGER)",
+      "mail_challenge(uid INTEGER PRIMARY KEY,salt TEXT,hash TEXT,exp INTEGER,tries INTEGER)",
+      "mail_daily(day TEXT PRIMARY KEY,n INTEGER)",
       "vault(id INTEGER PRIMARY KEY,k TEXT)"
     ])this.run("CREATE TABLE IF NOT EXISTS "+schema);
+    this.run("CREATE INDEX IF NOT EXISTS mail_due ON mail_queue(due)");
+    this.run("CREATE INDEX IF NOT EXISTS mail_uid ON mail_queue(uid,tries)");
     this.run("CREATE INDEX IF NOT EXISTS pins_sent ON pin_details(src,id)");
     this.run("INSERT OR IGNORE INTO pin_details SELECT id,src,dst,0,0,NULL,0,at FROM desk_notes");
     this.run("INSERT OR IGNORE INTO tickets(code,issuer,g,exp,issued,uses,quota) SELECT code,issuer,g,exp,exp-86400000,0,1 FROM invites");
@@ -435,6 +442,8 @@ export class Office {
       this.run("DELETE FROM invites");this.run("DELETE FROM delegates");
       this.run("UPDATE visits SET revoked=1,client=NULL,pass=NULL");
       this.run("DELETE FROM reception");
+      this.run("DELETE FROM mail_queue");
+      this.run("DELETE FROM mail_challenge");
       this.record(uid,"復元 ・ "+new Date(snap.at).toISOString());
     });
     this.data=next;this.history.clear();this.meetings.clear();this.broadcast();
@@ -535,6 +544,7 @@ export class Office {
     check(["suspend","resume","end"].includes(op));
     if (op!=="end") {
       user.suspended=op==="suspend";
+      if(user.suspended)this.clearMail(target);
       this.persist();
     }
     if (op!=="resume") this.revoke(target);
@@ -788,6 +798,7 @@ export class Office {
     const groupMessages = this.recent("group:"+me.g, "SELECT id,src,body,t,edited,deleted FROM group_chat WHERE g=? ORDER BY id DESC LIMIT 100", me.g);
     return {
       transferPending: !!transfer && (transfer.sender===uid||transfer.recipient===uid),
+      myNames:Object.fromEntries(this.all("SELECT target,label FROM private_names WHERE viewer=?",uid).map(r=>[r.target,r.label])),
       teamScope:this.scope(uid),
       ...this.collaborationState(uid),
       uid, people, dmReady: this.chatTokens.get(uid)?.exp > now, suggest: me.suggest,
@@ -826,13 +837,166 @@ export class Office {
   }
 
   // 1分ごとの定期処理: 在席同期refresh・期限切れ掃除・時刻経過による表示変化の反映
+  // Contact details stay out of shared state, backups, events and notification bodies.
+  mailReady(){
+    const {RESEND_API_KEY,MAIL_FROM,MAIL_ORIGIN}=this.env;
+    if(!RESEND_API_KEY||!MAIL_FROM||!MAIL_ORIGIN)return false;
+    try{return new URL(MAIL_ORIGIN).origin===MAIL_ORIGIN&&MAIL_ORIGIN.startsWith("https://")&&this.mailAddress(MAIL_FROM)}
+    catch{return false}
+  }
+  mailAddress(value){
+    return typeof value==="string"&&value.length<=254&&/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,63}$/i.test(value);
+  }
+  clearMail(uid){
+    this.run("DELETE FROM mail_queue WHERE uid=?",uid);
+    this.run("DELETE FROM mail_challenge WHERE uid=?",uid);
+  }
+  reserveMail(){
+    const day=new Date().toISOString().slice(0,10);
+    this.run("DELETE FROM mail_daily WHERE day<?",day.slice(0,7));
+    const n=this.one("SELECT n FROM mail_daily WHERE day=?",day)?.n||0;
+    if(n>=90||this.one("SELECT sum(n) AS n FROM mail_daily").n>=2700)return false;
+    this.run("INSERT OR REPLACE INTO mail_daily VALUES(?,?)",day,n+1);
+    return true;
+  }
+  async deliverMail(to,subject,text,key){
+    const {MAIL_FROM,RESEND_API_KEY}=this.env;
+    const res=await timeoutFetch("https://api.resend.com/emails",{
+      method:"POST",redirect:"error",
+      headers:{Authorization:"Bearer "+RESEND_API_KEY,"Content-Type":"application/json","Idempotency-Key":key},
+      body:JSON.stringify({from:MAIL_FROM,to:[to],subject,text})
+    },7000);
+    if(!res.ok)throw Error("メール送信に失敗しました。時間をおいて再度お試しください");
+  }
+  async mailSettings(uid,sid,b){
+    const login=this.one("SELECT email FROM auth WHERE id=?",uid).email;
+    const get=()=>this.one("SELECT * FROM mail_settings WHERE uid=?",uid);
+    const guard=()=>check(this.one("SELECT uid FROM sessions WHERE sid=? AND exp>?",sid,Date.now())?.uid===uid,"ログインし直してください");
+    const view=()=>{
+      const row=get();
+      return {ready:this.mailReady(),configured:!!row,enabled:!!row?.enabled,login,custom:!!row?.custom,address:row?.address||login,mask:row?.mask??7,
+        verified:!!row?.verified,failed:!!row?.failed,
+        pending:!!this.one("SELECT uid FROM mail_challenge WHERE uid=? AND exp>?",uid,Date.now())};
+    };
+    if(b.op==="mailSettings")return view();
+    if(b.op==="mailPause"){
+      this.clearMail(uid);
+      this.run("UPDATE mail_settings SET enabled=0 WHERE uid=?",uid);
+      return view();
+    }
+    if(b.op==="mailOff"){
+      this.clearMail(uid);
+      this.run("DELETE FROM mail_settings WHERE uid=?",uid);
+      return view();
+    }
+    if(b.op==="mailConfirm"){
+      const rec=this.one("SELECT * FROM mail_challenge WHERE uid=?",uid);
+      check(rec&&rec.exp>Date.now()&&rec.tries<5,"確認コードの期限が切れました。再送してください");
+      const code=str(b.code,8);
+      this.run("UPDATE mail_challenge SET tries=tries+1 WHERE uid=?",uid);
+      const actual=await digest(rec.salt+code);
+      guard();
+      check(this.one("SELECT uid FROM mail_challenge WHERE uid=? AND salt=? AND exp>?",uid,rec.salt,Date.now()),"確認コードを再送してください");
+      if(!timingSafeEqual(rec.hash,actual)){
+        if(rec.tries>=4)this.run("DELETE FROM mail_challenge WHERE uid=?",uid);
+        fail("確認コードが違います");
+      }
+      this.run("DELETE FROM mail_challenge WHERE uid=?",uid);
+      this.run("UPDATE mail_settings SET verified=1 WHERE uid=?",uid);
+      return view();
+    }
+    check(b.op==="mailSave"&&typeof b.custom==="boolean");
+    const address=b.custom?str(b.address,254).toLowerCase():login;
+    check(this.mailAddress(address),"メールアドレスを確認してください");
+    const mask=num(b.mask,16);
+    check(mask>0,"通知する種類を選択してください");
+    const prev=get(),same=prev?.address===address,verified=same&&prev.verified?1:0;
+    const send=!verified&&this.mailReady();
+    let challenge;
+    if(send){
+      this.throttle("mail:"+uid,1,60000);
+      this.throttle("mail-hour:"+uid,5,3600000);
+      this.throttle("mail-dst:"+address,5,3600000);
+      const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%100000000).padStart(8,"0");
+      const salt=token(),hash=await digest(salt+code);
+      guard();
+      check(this.reserveMail(),"本日のメール送信枠に達しました。後でお試しください");
+      challenge={code,salt,hash};
+    }
+    this.clearMail(uid);
+    this.run("INSERT OR REPLACE INTO mail_settings VALUES(?,?,?,?,?,0,1)",uid,address,+b.custom,mask,verified);
+    if(challenge){
+      const {code,salt,hash}=challenge;
+      this.run("INSERT INTO mail_challenge VALUES(?,?,?,?,0)",uid,salt,hash,Date.now()+600000);
+      try{
+        await this.deliverMail(address,"ドットオフィス｜通知先の確認","確認コードは "+code+" です。10分以内に設定画面へ入力してください。\n心当たりがなければこのメールは破棄してください。",salt);
+      }catch{
+        this.run("DELETE FROM mail_challenge WHERE uid=? AND salt=?",uid,salt);
+        fail("確認メールを送信できませんでした。通知を停止しています。1分後に再度お試しください");
+      }
+      guard();
+    }
+    return view();
+  }
+  enqueueMail(uid,kind,group=-1){
+    if(!this.mailReady())return;
+    const user=this.data.people[uid];
+    if(!user||user.deleted||user.suspended)return;
+    const pref=this.one("SELECT mask FROM mail_settings WHERE uid=? AND verified=1 AND enabled=1",uid);
+    if(!(pref?.mask&kind))return;
+    // Combine activity for five minutes. A retried batch keeps the original body and key.
+    const row=this.one("SELECT * FROM mail_queue WHERE uid=? AND tries=0",uid);
+    const counts=row?JSON.parse(row.counts):[0,0,0,0];
+    if(group>=0&&row&&row.g!==group)counts[3]=0;
+    counts[Math.log2(kind)]++;
+    this.run("INSERT OR REPLACE INTO mail_queue VALUES(?,?,?,?,?,0)",row?.k||token(),uid,JSON.stringify(counts),
+      group>=0?group:row?.g??-1,row?.due??Date.now()+300000);
+    if(!row)this.ctx.waitUntil(this.ensureAlarm());
+  }
+  async flushMail(){
+    const now=Date.now();
+    if(!this.mailReady())return;
+    this.run("DELETE FROM mail_challenge WHERE exp<=?",now);
+    this.run("DELETE FROM mail_queue WHERE due<?",now-86400000);
+    const keys=this.all("SELECT k FROM mail_queue WHERE due<=? ORDER BY due LIMIT 8",now);
+    for(const {k} of keys){
+      const row=this.one("SELECT * FROM mail_queue WHERE k=? AND due<=?",k,now);
+      if(!row)continue;
+      const user=this.data.people[row.uid],pref=this.one("SELECT * FROM mail_settings WHERE uid=?",row.uid);
+      const counts=JSON.parse(row.counts);
+      const lines=["付箋","伝言","個別チャット・返信","グループチャット"].flatMap((label,i)=>
+        counts[i]&&(pref?.mask&(1<<i))&&(i!==3||user?.g===row.g)?[label+" "+counts[i]+"件"]:[]);
+      if(!pref?.enabled||!pref.verified||!user||user.suspended||user.deleted||!lines.length){
+        this.run("DELETE FROM mail_queue WHERE k=?",k);
+        continue;
+      }
+      if(!this.reserveMail()){
+        this.run("UPDATE mail_settings SET failed=1 WHERE uid=?",row.uid);
+        this.run("DELETE FROM mail_queue WHERE k=?",k);
+        continue;
+      }
+      this.run("UPDATE mail_queue SET tries=tries+1,due=? WHERE k=?",Date.now()+300000,k);
+      try{
+        await this.deliverMail(pref.address,"ドットオフィス｜新着のお知らせ",
+          lines.join("\n")+"\n\nオフィスを開く\n"+this.env.MAIL_ORIGIN+"/\n\n通知の変更・停止は「自分の設定」→「メール通知」から行えます。",k);
+        this.run("DELETE FROM mail_queue WHERE k=?",k);
+        this.run("UPDATE mail_settings SET failed=0 WHERE uid=? AND address=?",row.uid,pref.address);
+      }catch{
+        if(row.tries>=2){
+          this.run("DELETE FROM mail_queue WHERE k=?",k);
+          this.run("UPDATE mail_settings SET failed=1 WHERE uid=? AND address=?",row.uid,pref.address);
+        }
+      }
+    }
+  }
   async alarm() {
     const changed=this.expireIdle(Date.now()) || !!this.one("SELECT id FROM master_transfers WHERE status='pending' AND expires<=?",Date.now());
     this.cleanup(Date.now());
     const roomChange=this.cleanRooms();
     if(roomChange)this.persist();
     this.broadcast(null, !changed&&!roomChange);
-    if (this.ctx.getWebSockets().length)
+    await this.flushMail();
+    if (this.ctx.getWebSockets().length || (this.mailReady()&&this.one("SELECT k FROM mail_queue LIMIT 1")))
       await this.ctx.storage.setAlarm(Date.now() + 60000);
   }
   async ensureAlarm() {
@@ -1042,6 +1206,7 @@ export class Office {
         const id=this.one("SELECT id FROM desk_notes ORDER BY id DESC LIMIT 1").id;
         this.run("INSERT INTO pin_details VALUES(?,?,?,?,?,?,0,?)",id,uid,y.id,shade,priority,reply,now);
       });
+      this.enqueueMail(y.id,1);
       return id=>id===y.id;
     }
     if(action==="removePin"){
@@ -1499,6 +1664,7 @@ export class Office {
       if(op!=="state")this.touch(uid);
       const role = this.roleOf(uid), manager = role === "master" || role === "admin";
 
+      if(["mailSettings","mailSave","mailConfirm","mailOff","mailPause"].includes(op))return json(await this.mailSettings(uid,sid,b));
       if(op==="devices")return json(this.devicePanel(uid,sid,b));
       if(op==="board")return json(this.board(uid,b));
       if(op==="visitorChat")return json(this.reception(uid,b));
@@ -1553,6 +1719,9 @@ export class Office {
         this.run("DELETE FROM waiting WHERE uid=? OR target=?",target,target);
         this.run("DELETE FROM pin_details WHERE dst=?",target);
         this.run("DELETE FROM desk_notes WHERE dst=?",target);
+        this.run("DELETE FROM private_names WHERE viewer=? OR target=?",target,target);
+        this.clearMail(target);
+        this.run("DELETE FROM mail_settings WHERE uid=?",target);
         this.run("DELETE FROM auth WHERE id=?", target);
         this.run("DELETE FROM office_roles WHERE uid=?", target);
         this.run("DELETE FROM links WHERE id=?", target);
@@ -1627,6 +1796,15 @@ export class Office {
         x.seat = seat; data.rev = (data.rev || 0) + 1; this.persist();
       }
       if(op==="desktop"||op==="viewDesktop"||op==="saveDesktop")return json(this.desktop(uid,b));
+      if(op==="myLabel"){
+        const id=num(b.target,data.people.length),label=str(b.value,32);
+        check(id!==uid&&!data.people[id].deleted&&!/[\x00-\x1f\x7f]/.test(label),"表示名を確認してください");
+        this.throttle("label:"+uid,30,60000);
+        if(label)this.run("INSERT OR REPLACE INTO private_names VALUES(?,?,?)",uid,id,label);
+        else this.run("DELETE FROM private_names WHERE viewer=? AND target=?",uid,id);
+        this.broadcast(viewer=>viewer===uid);
+        return json(this.stateFor(uid));
+      }
       if(op==="sentPins")return json(this.all("SELECT id,dst,shade,priority,reply,seen,at FROM pin_details WHERE src=? ORDER BY id DESC LIMIT 100",uid));
       if(op==="collaborate"){
         const audience=this.collaborate(uid,b);
@@ -1713,6 +1891,10 @@ export class Office {
         this.throttle("group" + uid, 40, 60000);
         this.run("INSERT INTO group_chat(g,src,body,t) VALUES(?,?,?,?)", x.g, uid, text2, now);
         this.run("DELETE FROM group_chat WHERE g=? AND id NOT IN (SELECT id FROM group_chat WHERE g=? ORDER BY id DESC LIMIT 100)", x.g, x.g);
+        if(this.mailReady()){
+          for(const r of this.all("SELECT uid FROM mail_settings WHERE verified=1 AND enabled=1 AND (mask & 8)!=0"))
+            if(r.uid!==uid&&data.people[r.uid]?.g===x.g)this.enqueueMail(r.uid,8,x.g);
+        }
         this.history.delete("group:"+x.g);
         audience = id => data.people[id].g === x.g;
       }
@@ -1727,6 +1909,8 @@ export class Office {
           if (b.kind === "poke") this.throttle("poke" + uid + ":" + y.id, 1, 300000);
         }
         this.run("INSERT INTO messages(src,dst,kind,body,t) VALUES(?,?,?,?,?)", uid, y.id, b.kind, msg, now);
+        if(b.kind==="note")this.enqueueMail(y.id,2);
+        if(b.kind==="chat"||b.kind==="reply")this.enqueueMail(y.id,4);
         this.history.delete("dm:"+uid);
         this.history.delete("dm:"+y.id);
         audience = id => id === uid || id === y.id;

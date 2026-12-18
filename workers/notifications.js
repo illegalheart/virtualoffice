@@ -47,7 +47,7 @@ async function ping(w){
  const to=pick,kind=w?'wave':'poke'
  if(!await action('send',{to,kind,text:w?'👋 手を振りました':'少しお話できますか？'}))return
  const sent=data.messages.findLast(m=>m.src===uid&&m.dst===to&&m.kind===kind)
- toast(w?'手を振りました':'肩ポンを送りました',()=>openDirect(to,sent?.id),person(to).name+' さんとの会話を開く')
+ toast(w?'手を振りました':'肩ポンを送りました',()=>openDirect(to,sent?.id),memberLabel(person(to))+' さんとの会話を開く')
 }
 function setupAccountTools(){
  const account=document.getElementById('account')
@@ -131,7 +131,7 @@ function renderMail(kind=$('mailList')?.dataset.kind){
  const threads=new Map()
  function collect(m,id,label,isGroup){
   const sender=person(m.src)
-  if(q&&![label,sender?.name,sender?.nick,m.deleted?'':m.body].some(s=>norm(s).includes(q)))return
+  if(q&&![label,myLabel(sender),sender?.name,sender?.nick,m.deleted?'':m.body].some(s=>norm(s).includes(q)))return
   const key=(isGroup?'g':'d')+id
   const item=threads.get(key)
   if(item){item.matches++;return}
@@ -139,7 +139,7 @@ function renderMail(kind=$('mailList')?.dataset.kind){
  }
  for(const m of [...data.messages].reverse()){
   const id=m.src===uid?m.dst:m.src,p=person(id)
-  collect(m,id,p?.nick?p.nick+'（'+p.name+'）':p?.name||'削除済み',false)
+  collect(m,id,myLabel(p)||(p?.nick?p.nick+'（'+p.name+'）':p?.name||'削除済み'),false)
  }
  for(const m of [...groupItems()].reverse())collect(m,me().g,groups[me().g],true)
  const all=[...threads.values()]
