@@ -1007,6 +1007,30 @@ eq("forged gate cookie 401", res.status, 401);
   eq("server selects login address",out.at(-1).to,["one@example.org"]);
   lab.run("UPDATE mail_challenge SET exp=1");
   eq("expired code",await call("mailConfirm",{code:out.at(-1).text.match(/[0-9]{8}/)[0]}),400);
+  delete lab.env.RESEND_API_KEY;
+  const sender="office@example.org";
+  const {secret}=await call("relayPair",{sender,confirm:"Strong-test-1234"});
+  const pull=async(payload={})=>(await lab.fetch(new Request(ORIGIN+"/mail-agent",{method:"POST",headers:{Authorization:"Bearer "+secret},body:JSON.stringify({sender,...payload})}))).json();
+  eq("new relay empty",(await pull()).jobs,[]);
+  session=member;
+  lab.rates.delete("mail:1"); // simulate the one-minute resend cooldown elapsing
+  eq("relay code queued",(await call("mailSave",pref)).pending,true);
+  const verification=(await pull()).jobs[0];
+  await pull({ack:verification.key,lease:verification.lease,ok:true});
+  eq("relay verified",(await call("mailConfirm",{code:verification.text.match(/[0-9]{8}/)[0]})).verified,true);
+  session=owner;
+  await send("note");await send("chat");
+  await flush();
+  const digest=(await pull()).jobs[0];
+  eq("relay recipient",digest.to,pref.address);
+  eq("relay digest",digest.text.includes("伝言 1件")&&digest.text.includes("個別チャット・返信 1件")&&!digest.text.includes("PRIVATE"),true);
+  eq("no concurrent lease",(await pull()).jobs,[]);
+  await pull({ack:digest.key,lease:digest.lease,ok:false});
+  lab.run("UPDATE mail_dispatch SET due=0");
+  eq("retry same job",(await pull()).jobs[0].key,digest.key);
+  session=member;
+  await call("mailOff");
+  eq("stop cancels dispatch",lab.one("SELECT count(*) n FROM mail_dispatch").n,0);
  }finally{globalThis.fetch=old}
 }
 console.log(`\n${pass} passed, ${fail} failed`);

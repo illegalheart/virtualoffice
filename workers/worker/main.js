@@ -191,6 +191,8 @@ export class Office {
       "daily(date TEXT PRIMARY KEY,hits INTEGER)",
       "private_names(viewer INTEGER,target INTEGER,label TEXT,PRIMARY KEY(viewer,target))",
       "mail_settings(uid INTEGER PRIMARY KEY,address TEXT,custom INTEGER,mask INTEGER,verified INTEGER,failed INTEGER,enabled INTEGER)",
+      "mail_relay(id INTEGER PRIMARY KEY,proof TEXT,sender TEXT,origin TEXT,last INTEGER,sent INTEGER,failed INTEGER)",
+      "mail_dispatch(k TEXT PRIMARY KEY,uid INTEGER,address TEXT,subject TEXT,body TEXT,kind TEXT,exp INTEGER,due INTEGER,tries INTEGER,lease TEXT)",
       "mail_queue(k TEXT PRIMARY KEY,uid INTEGER,counts TEXT,g INTEGER,due INTEGER,tries INTEGER)",
       "mail_challenge(uid INTEGER PRIMARY KEY,salt TEXT,hash TEXT,exp INTEGER,tries INTEGER)",
       "mail_daily(day TEXT PRIMARY KEY,n INTEGER)",
@@ -442,6 +444,7 @@ export class Office {
       this.run("DELETE FROM invites");this.run("DELETE FROM delegates");
       this.run("UPDATE visits SET revoked=1,client=NULL,pass=NULL");
       this.run("DELETE FROM reception");
+      this.run("DELETE FROM mail_dispatch");
       this.run("DELETE FROM mail_queue");
       this.run("DELETE FROM mail_challenge");
       this.record(uid,"復元 ・ "+new Date(snap.at).toISOString());
@@ -838,7 +841,102 @@ export class Office {
 
   // 1分ごとの定期処理: 在席同期refresh・期限切れ掃除・時刻経過による表示変化の反映
   // Contact details stay out of shared state, backups, events and notification bodies.
+  // A paired Postfix host can only claim server-generated messages. It cannot specify recipients.
+  relay(){
+    return this.one("SELECT * FROM mail_relay WHERE id=1");
+  }
+  async relaySettings(uid,sid,b,origin){
+    const auth=this.one("SELECT * FROM auth WHERE id=?",uid);
+    const guard=()=>check(this.roleOf(uid)==="master"&&this.one("SELECT uid FROM sessions WHERE sid=? AND exp>?",sid,Date.now())?.uid===uid&&this.one("SELECT hash FROM auth WHERE id=?",uid)?.hash===auth.hash,"マスター権限を確認してください");
+    guard();
+    const status=()=>{
+      const r=this.relay();
+      return {paired:!!r,connected:!!r?.last&&r.last>Date.now()-180000,from:r?.sender,last:r?.last,
+        sent:r?.sent||0,failed:r?.failed||0,origin:r?.origin||origin,
+        pending:this.one("SELECT count(*) n FROM mail_dispatch WHERE exp>?",Date.now()).n,
+        users:this.one("SELECT count(*) n FROM mail_settings WHERE verified=1 AND enabled=1").n,
+        external:!!this.env.RESEND_API_KEY};
+    };
+    if(b.op==="relayInfo")return status();
+    this.throttle("relayAdmin:"+uid,8,60000);
+    const hash=await hashPw(str(b.confirm,150),auth.salt);
+    guard();
+    check(timingSafeEqual(hash,auth.hash),"マスター本人のパスワードを確認してください");
+    if(b.op==="relayTest"){
+      const r=this.relay();
+      check(r?.last&&r.last>Date.now()-180000,"配信サーバーの接続を確認してください");
+      check(this.mailAddress(auth.email),"ログイン用メールを確認してください");
+      this.throttle("relayTest:"+uid,1,60000);
+      check(this.reserveMail(),"送信枠の上限です");
+      this.stageMail(uid,auth.email,"ドットオフィス｜配信テスト","自社の配信サーバーからのテスト通知です。",token(),"test");
+      return status();
+    }
+    const pairing=b.op==="relayPair",secret=pairing?token():null;
+    let sender,proof;
+    if(pairing){
+      check(!this.env.RESEND_API_KEY,"先に環境設定の外部配信を解除してください");
+      check(origin.startsWith("https://")||/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin));
+      sender=str(b.sender,254).toLowerCase();
+      check(this.mailAddress(sender)&&!sender.startsWith("-"),"送信元アドレスを確認してください");
+      proof=await digest(secret);
+      guard();
+    }else check(b.op==="relayRemove"&&this.relay());
+    this.ctx.storage.transactionSync(()=>{
+      this.run("DELETE FROM mail_relay");
+      this.run("DELETE FROM mail_dispatch");
+      this.run("DELETE FROM mail_queue");
+      this.run("DELETE FROM mail_challenge");
+      if(pairing)this.run("INSERT INTO mail_relay VALUES(1,?,?,?,0,0,0)",proof,sender,origin);
+      this.record(uid,pairing?"自社メール配信キーの発行":"自社メール配信を停止");
+    });
+    return {...status(),secret};
+  }
+  stageMail(uid,address,subject,text,key,kind){
+    const expires=Date.now()+(kind==="digest"?86400000:600000);
+    this.run("INSERT OR IGNORE INTO mail_dispatch VALUES(?,?,?,?,?,?,?,0,0,NULL)",key,uid,address,subject,text,kind,expires);
+  }
+  async relayPull(request,json){
+    const bearer=request.headers.get("authorization")||"";
+    if(!/^Bearer [A-Za-z0-9_-]{43}$/.test(bearer))return json({error:"unauthorized"},401);
+    const proof=await digest(bearer.slice(7)),current=this.relay();
+    if(!current||!timingSafeEqual(proof,current.proof))return json({error:"unauthorized"},401);
+    if(Number(request.headers.get("content-length"))>4096)return json({error:"too large"},413);
+    const body=await request.text();
+    check(body.length<4096);
+    const b=JSON.parse(body),r=this.relay(),now=Date.now();
+    if(!r||!timingSafeEqual(proof,r.proof))return json({error:"unauthorized"},401);
+    check(b.sender===r.sender,"送信元が一致しません");
+    this.run("UPDATE mail_relay SET last=? WHERE id=1",now);
+    if(b.ack){
+      const job=this.one("SELECT * FROM mail_dispatch WHERE k=? AND lease=?",str(b.ack,64),str(b.lease,64));
+      if(job){
+        if(b.ok===true||job.tries>=3){
+          this.run("DELETE FROM mail_dispatch WHERE k=?",job.k);
+          this.run(b.ok===true?"UPDATE mail_relay SET sent=sent+1":"UPDATE mail_relay SET failed=failed+1");
+          if(job.kind!=="test")this.run("UPDATE mail_settings SET failed=? WHERE uid=? AND address=?",b.ok===true?0:1,job.uid,job.address);
+        }else this.run("UPDATE mail_dispatch SET due=?,lease=NULL WHERE k=?",now+60000,job.k);
+      }
+      return json({ok:true});
+    }
+    this.run("DELETE FROM mail_dispatch WHERE exp<=? OR (tries>=3 AND due<=?)",now,now);
+    const jobs=[];
+    for(const j of this.all("SELECT * FROM mail_dispatch WHERE due<=? ORDER BY exp LIMIT 8",now)){
+      const user=this.data.people[j.uid];
+      const valid=j.kind==="test"?this.roleOf(j.uid)==="master"&&this.one("SELECT email FROM auth WHERE id=?",j.uid)?.email===j.address:
+        this.one("SELECT uid FROM mail_settings WHERE uid=? AND enabled=1 AND address=?",j.uid,j.address)&&
+        (j.kind==="code"?this.one("SELECT uid FROM mail_challenge WHERE uid=? AND salt=? AND exp>?",j.uid,j.k,now):this.one("SELECT uid FROM mail_settings WHERE uid=? AND verified=1",j.uid));
+      if(!valid||!user||user.deleted||user.suspended){
+        this.run("DELETE FROM mail_dispatch WHERE k=?",j.k);
+        continue;
+      }
+      const lease=token();
+      this.run("UPDATE mail_dispatch SET lease=?,due=?,tries=tries+1 WHERE k=?",lease,now+180000,j.k);
+      jobs.push({key:j.k,lease,to:j.address,subject:j.subject,text:j.body});
+    }
+    return json({jobs});
+  }
   mailReady(){
+    if(this.relay()?.last)return true;
     const {RESEND_API_KEY,MAIL_FROM,MAIL_ORIGIN}=this.env;
     if(!RESEND_API_KEY||!MAIL_FROM||!MAIL_ORIGIN)return false;
     try{return new URL(MAIL_ORIGIN).origin===MAIL_ORIGIN&&MAIL_ORIGIN.startsWith("https://")&&this.mailAddress(MAIL_FROM)}
@@ -848,6 +946,7 @@ export class Office {
     return typeof value==="string"&&value.length<=254&&/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,63}$/i.test(value);
   }
   clearMail(uid){
+    this.run("DELETE FROM mail_dispatch WHERE uid=?",uid);
     this.run("DELETE FROM mail_queue WHERE uid=?",uid);
     this.run("DELETE FROM mail_challenge WHERE uid=?",uid);
   }
@@ -859,7 +958,13 @@ export class Office {
     this.run("INSERT OR REPLACE INTO mail_daily VALUES(?,?)",day,n+1);
     return true;
   }
-  async deliverMail(to,subject,text,key){
+  async deliverMail(uid,to,subject,text,key,kind){
+    const relay=this.relay();
+    if(relay){
+      check(relay.last&&!(kind==="code"&&relay.last<Date.now()-180000),"配信サーバーが未接続です");
+      this.stageMail(uid,to,subject,text,key,kind);
+      return;
+    }
     const {MAIL_FROM,RESEND_API_KEY}=this.env;
     const res=await timeoutFetch("https://api.resend.com/emails",{
       method:"POST",redirect:"error",
@@ -929,7 +1034,7 @@ export class Office {
       const {code,salt,hash}=challenge;
       this.run("INSERT INTO mail_challenge VALUES(?,?,?,?,0)",uid,salt,hash,Date.now()+600000);
       try{
-        await this.deliverMail(address,"ドットオフィス｜通知先の確認","確認コードは "+code+" です。10分以内に設定画面へ入力してください。\n心当たりがなければこのメールは破棄してください。",salt);
+        await this.deliverMail(uid,address,"ドットオフィス｜通知先の確認","確認コードは "+code+" です。10分以内に設定画面へ入力してください。\n心当たりがなければこのメールは破棄してください。",salt,"code");
       }catch{
         this.run("DELETE FROM mail_challenge WHERE uid=? AND salt=?",uid,salt);
         fail("確認メールを送信できませんでした。通知を停止しています。1分後に再度お試しください");
@@ -956,6 +1061,7 @@ export class Office {
   async flushMail(){
     const now=Date.now();
     if(!this.mailReady())return;
+    this.run("DELETE FROM mail_dispatch WHERE exp<=?",now);
     this.run("DELETE FROM mail_challenge WHERE exp<=?",now);
     this.run("DELETE FROM mail_queue WHERE due<?",now-86400000);
     const keys=this.all("SELECT k FROM mail_queue WHERE due<=? ORDER BY due LIMIT 8",now);
@@ -977,8 +1083,8 @@ export class Office {
       }
       this.run("UPDATE mail_queue SET tries=tries+1,due=? WHERE k=?",Date.now()+300000,k);
       try{
-        await this.deliverMail(pref.address,"ドットオフィス｜新着のお知らせ",
-          lines.join("\n")+"\n\nオフィスを開く\n"+this.env.MAIL_ORIGIN+"/\n\n通知の変更・停止は「自分の設定」→「メール通知」から行えます。",k);
+        await this.deliverMail(row.uid,pref.address,"ドットオフィス｜新着のお知らせ",
+          lines.join("\n")+"\n\nオフィスを開く\n"+(this.relay()?.origin||this.env.MAIL_ORIGIN)+"/\n\n通知の変更・停止は「自分の設定」→「メール通知」から行えます。",k,"digest");
         this.run("DELETE FROM mail_queue WHERE k=?",k);
         this.run("UPDATE mail_settings SET failed=0 WHERE uid=? AND address=?",row.uid,pref.address);
       }catch{
@@ -1438,6 +1544,7 @@ export class Office {
     this.cleanup(now);
 
     try {
+      if(path==="/mail-agent")return await this.relayPull(request,json);
       if (path === "/ws") {
         if (request.headers.get("upgrade") !== "websocket")
           return new Response("expected websocket", { status: 426, headers });
@@ -1664,6 +1771,10 @@ export class Office {
       if(op!=="state")this.touch(uid);
       const role = this.roleOf(uid), manager = role === "master" || role === "admin";
 
+      if(["relayInfo","relayPair","relayRemove","relayTest"].includes(op)){
+        check(role==="master");
+        return json(await this.relaySettings(uid,sid,b,origin));
+      }
       if(["mailSettings","mailSave","mailConfirm","mailOff","mailPause"].includes(op))return json(await this.mailSettings(uid,sid,b));
       if(op==="devices")return json(this.devicePanel(uid,sid,b));
       if(op==="board")return json(this.board(uid,b));
@@ -2024,6 +2135,11 @@ export default {
       if(request.method==="GET")return new Response(ASSETS["visitor.html"].replace("<title>",iconLinks+"<title>"),{headers:{...base,"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
       if(request.method==="POST")return env.OFFICE.get(env.OFFICE.idFromName("office")).fetch(request);
       return new Response(null,{status:405});
+    }
+    if(path==="/mail-agent"){
+      if(request.method!=="POST"||!/^Bearer [A-Za-z0-9_-]{43}$/.test(request.headers.get("authorization")||""))
+        return new Response(null,{status:401,headers:base});
+      return env.OFFICE.get(env.OFFICE.idFromName("office")).fetch(request);
     }
     if (path === "/favicon.ico" || path === "/apple-touch-icon.png") {
       const bytes = Uint8Array.from(atob(ASSETS[path.slice(1)]), c => c.charCodeAt(0));

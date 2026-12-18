@@ -6,6 +6,8 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {randomBytes} from 'node:crypto'
 import assert from 'node:assert/strict'
+import {poll,formatMessage} from './mail-agent.mjs'
+import {DatabaseSync} from 'node:sqlite'
 import WebSocket from 'ws'
 const folder=mkdtempSync(join(tmpdir(),'office-test-'))
 const port=process.env.TEST_PORT||'15361',origin='http://127.0.0.1:'+port
@@ -69,6 +71,34 @@ try{
   const layout={wood:3,items:[{kind:119,x:4200,y:1700,size:1}]}
   await json('saveDesktop',{rev:0,layout,shared:true},owner)
   assert.deepEqual((await json('viewDesktop',{target:0},member)).layout,layout)
+  // Exercise the real HTTP pull protocol without contacting an external recipient.
+  const sender='office@example.org'
+  assert.equal((await api('relayInfo',{},member)).status,400)
+  assert.equal((await api('relayPair',{sender,confirm:'incorrect'},owner)).status,400)
+  const {secret}=await json('relayPair',{sender,confirm:password},owner)
+  assert.equal(typeof secret,'string')
+  assert(!JSON.stringify(await json('relayInfo',{},owner)).includes(secret))
+  assert.equal((await fetch(origin+'/mail-agent',{method:'POST',body:'{}'})).status,401)
+  const db=new DatabaseSync(':memory:'),agent={origin,sender,secret,db}
+  await assert.rejects(poll({...agent,secret:'a'.repeat(43)},async()=>{}))
+  const emails=[],stub=async(from,j)=>{assert(formatMessage(from,j).includes('To: '+j.to));emails.push(j)}
+  assert.equal(await poll(agent,stub),0)
+  assert.equal((await json('relayInfo',{},owner)).connected,true)
+  await json('relayTest',{confirm:password},owner)
+  assert.equal(await poll(agent,stub),1)
+  assert.equal(emails[0].to,'owner@example.org')
+  assert.equal(await poll(agent,stub),0)
+  await json('mailSave',{mask:7,custom:true,address:'notify@example.org'},member)
+  assert.equal(await poll(agent,stub),1)
+  assert.equal(emails[1].to,'notify@example.org')
+  const code=emails[1].text.match(/[0-9]{8}/)[0]
+  assert.equal((await json('mailConfirm',{code},member)).verified,true)
+  assert.equal((await json('relayInfo',{},owner)).sent,2)
+  assert.throws(()=>formatMessage(sender,{...emails[0],to:'-bad@example.org'}))
+  await json('relayRemove',{confirm:password},owner)
+  await assert.rejects(poll(agent,stub))
+  db.close()
+  console.log('PASS Postfix agent: authentication, test recipient, confirmation, revocation (mock transport)')
   a.terminate();b.terminate()
   await stop()
   await start()

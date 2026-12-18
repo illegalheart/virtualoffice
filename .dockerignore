@@ -23,6 +23,7 @@ workers/art/**
 server/**
 !server/server.cjs
 !server/test.mjs
+!server/mail-agent.mjs
 !server/package.json
 !server/package-lock.json
 **/dist/

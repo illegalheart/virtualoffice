@@ -16,6 +16,31 @@
 - 外部ログインには新しい公開 URL で各認証アプリのコールバックを登録し、[環境変数の一覧](../workers/OPERATIONS.md)に従って OAUTH_* を設定します。配布 ZIP では workers/OPERATIONS.md を参照してください。
 - サーバー側の HTTPS、更新、監視、アクセス制御、バックアップは運用者が管理します。Cloudflare の防御機能や利用量集計は付属しません。
 
+## 自社メール配信
+
+[配信の流れ](mail-flow.html) をブラウザで開けます。Cloudflare 版と通常サーバー版で共通です。外部配信用の RESEND_API_KEY などは設定せず、次の手順で接続します。
+
+1. 管理下の Linux に Node.js 22.20 以上と Postfix を用意します。固定 IP、外向き TCP 25 番、送信ホスト名の正引きと逆引き、送信ドメインの SPF・DKIM・DMARC、TLS、配送不能メールの受取先を確認します。Postfix はローカルからのみ受け付け、宛先 MX に直接配送する設定にします。外部からの中継は許可しません。
+2. マスター管理 → 運用管理・セキュリティ → 自社メール配信で管理下の送信元とマスターのパスワードを入力し、接続キーを発行します。キーで配信待ちの宛先・確認コードも取得できます。チャットや Git に載せず、専用ユーザーのみ読み取り可能な /etc/virtualoffice/agent.env（権限 600）に以下を設定します。送信元は画面と一致させ、URL は末尾の / を除きます。
+
+```dotenv
+OFFICE_URL=https://virtualoffice.kantagames.workers.dev
+MAIL_FROM=office@example.org
+OFFICE_MAIL_KEY=発行されたキー
+MAIL_LEDGER=/var/lib/virtualoffice-mail/accepted.sqlite
+```
+
+3. 専用の非 root ユーザーに台帳ディレクトリの書き込み権限（所有者のみ）と /usr/sbin/sendmail の実行権限を与えます。配布物の server/mail-agent.mjs を配置して、以下を systemd などで1プロセスだけ常駐させます。Windows でアプリを動かす場合も配信処理は Linux 側で起動します。
+
+```sh
+node --env-file=/etc/virtualoffice/agent.env /opt/virtualoffice/server/mail-agent.mjs
+```
+
+4. 約30秒後に「状態を更新」し、接続中ならマスターのログイン用アドレスへテスト送信します。受付件数は Postfix が引き取った件数です。到着は受信箱と迷惑メール、Postfix のログ、mailq で確認します。
+5. 各自が「自分の設定 → メール通知」で登録先と通知種別を確認します。初期オフで、未確認の宛先には8桁の確認コードを送って10分以内に入力します。新着は約5分ごとにまとめ、件数とリンクのみ通知します。
+
+エージェントは HTTPS で最大8通ずつ取得し、引き渡し済みの識別子を2日間台帳に保持します。障害時には重複や未達の可能性があります。引き渡し前の通知は最長24時間、確認とテストは10分で期限切れです。接続解除・再発行で旧キーと配信待ちを無効化します。取得済みや Postfix 受付後のメールは取り消せません。キー漏えい時には直ちに解除してください。
+
 ## ソースからの起動
 
 リポジトリ直下で Node.js 22.20 以上と Python 3.9 以上を使います。Windows の start.cmd はソースから起動する場合に共通ビルドと依存関係の初期導入を行います。Python の場所は PYTHON 環境変数に指定できます。

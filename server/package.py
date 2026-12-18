@@ -14,7 +14,7 @@ if version != expected:
     raise SystemExit("Run npm ci in server first")
 paths = [root / s for s in (
     "server/server.cjs", "server/package.json", "server/package-lock.json",
-    "server/test.mjs", "workers/dist/office.mjs", "start.cmd",
+    "server/mail-agent.mjs", "server/mail-flow.html", "server/test.mjs", "workers/dist/office.mjs", "start.cmd",
     "server/README.md", "workers/OPERATIONS.md")]
 paths.extend(ws / name for name in ("index.js", "wrapper.mjs", "browser.js", "package.json", "LICENSE"))
 paths.extend((ws / "lib").glob("*.js"))
@@ -24,7 +24,7 @@ output.parent.mkdir(exist_ok=True)
 with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
     for path in sorted(paths):
         if path == root / "server/README.md":
-            archive.writestr("README.md", path.read_text(encoding="utf8").replace("../workers/", "workers/").split("## ソースからの起動")[0])
+            archive.writestr("README.md", path.read_text(encoding="utf8").replace("../workers/", "workers/").replace("(mail-flow.html)", "(server/mail-flow.html)").split("## ソースからの起動")[0])
         else:
             archive.write(path, path.relative_to(root))
 print(output)

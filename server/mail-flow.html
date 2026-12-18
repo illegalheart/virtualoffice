@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ドットオフィス｜メール通知の仕組み</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff4f7;color:#152d47;font:16px/1.65 "Yu Gothic UI",Meiryo,sans-serif}main{max-width:1100px;margin:auto;padding:34px 40px}
+header,.row,footer{display:flex;align-items:center;gap:16px}header{justify-content:space-between}b{color:#007566}small{font:bold 13px Arial;letter-spacing:2px;color:#007566}h1,h2,h3,p{margin:0}h1{font-size:33px}h2{font-size:19px;margin:24px 0 10px}h3{font-size:20px;margin:5px 0}p{color:#425771}article{background:white;border-radius:15px;flex:1;align-self:stretch;padding:18px 21px;border:1px solid #dbe5eb}strong{background:#d3f3ea;padding:5px 14px;border-radius:24px;color:#006956;font-size:14px}
+i{font:28px Arial;color:#008573}.flow{gap:8px}.flow article{padding:17px}.agent{background:#d9f5ee;border-color:#89d8c3}.agent p{color:#13594e}.navy{background:#163350;color:white;border-color:#163350}.navy p,.navy small{color:#cfe9f7}footer{margin-top:17px;border-top:1px solid #c9d9e0;padding-top:14px;font-size:14px}footer b{white-space:nowrap}
+.example{background:white;border-left:5px solid #018977;border-radius:9px;padding:16px 22px;margin-top:15px}.example span{color:#1864ae;text-decoration:underline;margin-left:auto}
+@media(max-width:900px){main{padding:18px}header,.row,footer{flex-direction:column;align-items:stretch;gap:8px}i{transform:rotate(90deg);align-self:center}.example span{margin:0}strong{align-self:start}h1{font-size:26px}}
+</style>
+<main>
+<header><div><small>DOT OFFICE　 /　 MAIL</small><h1>メール通知が届くまで</h1></div><strong>自社サーバーで配信 ・ 初期設定はオフ</strong></header>
+<h2>初回に設定すること</h2>
+<div class="row"><article><b>マスター ＋ サーバー管理者</b><h3>送信元と配信サーバーを接続</h3><p>「自社メール配信」で送信元を登録し、接続キーを発行。Linux にキーを設定して起動し、テスト送信します。</p></article>
+<i>→</i><article><b>社員一人ひとり</b><h3>通知先と受け取る種類を選択</h3><p>ログイン用または別のアドレスを指定。確認コードはまとめずに送り、本人が10分以内に8桁を入力します。</p></article></div>
+<h2>新着があると自動で進む処理</h2>
+<div class="row flow">
+<article><small>01　オフィス</small><h3>新着を検出</h3><p>付箋、伝言、個別チャット・返信、グループチャットが対象です。</p></article>
+<i>→</i><article><small>02　オフィス</small><h3>約5分間まとめる</h3><p>通知オンで確認済みの宛先ごとに、選択した種類の件数を集計して送信待ちにします。</p></article>
+<i>→</i><article class="agent"><small>03　自社 LINUX</small><h3>取りに行く</h3><p>配信プログラムが約30秒ごとに接続キーで認証し、HTTPS で送信待ちを取得します。</p></article>
+<i>→</i><article class="navy"><small>04　POSTFIX</small><h3>社員のメールへ</h3><p>自社の Postfix が宛先のメールサーバーに直接配送します。外向き TCP 25 番を使います。</p></article>
+</div>
+<div class="row example"><b>受信例</b>　付箋 2件　・　伝言 1件　・　個別チャット・返信 3件 <span>オフィスを開く ↗</span></div>
+<footer><b>メールに含めないもの</b><p>メッセージ本文、投稿者名、履歴に残らない簡易チャット。内容はオフィスにログインして確認します。</p></footer>
+<footer><b>管理画面での確認</b><p>「Postfix 受付」は自社サーバーがメールを引き取った件数です。到着の確認には受信箱や配送ログを使います。</p></footer>
+</main></html>

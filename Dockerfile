@@ -10,7 +10,7 @@ COPY server/package*.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-fund --no-audit && mkdir /data && chown node:node /data
 COPY --from=bundle /app/workers/dist/office.mjs /app/workers/dist/office.mjs
 COPY --from=bundle /app/workers/art/ /app/workers/art/
-COPY server/server.cjs ./
+COPY server/server.cjs server/mail-agent.mjs ./
 ENV HOST=0.0.0.0 PORT=5186 DATA_DIR=/data
 USER node
 EXPOSE 5186
