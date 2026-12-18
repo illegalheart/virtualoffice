@@ -1,0 +1,33 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>来客用会議室 | ドットオフィス</title>
+<style>body{font:16px system-ui;color:#172956;background:#eff4ff;padding:5vw}main{max-width:580px;background:white;margin:auto;padding:24px;border-radius:20px}h1{font-size:21px}input,button{font:inherit;padding:10px;border:1px solid #bdcbea;border-radius:10px;max-width:100%;box-sizing:border-box}button{background:#4446bc;color:white;cursor:pointer}#lines{max-height:48vh;overflow:auto;overflow-wrap:anywhere}p{white-space:pre-wrap}small{color:#566887}</style>
+<main><small>🏙️ ドットオフィス　/　ゲスト</small><h1 id="title">来客用会議室</h1>
+<p id="info">入室後はこのブラウザのタブでご利用ください。</p>
+<div id="lines" aria-live="polite"></div>
+<form hidden><input maxlength="400" required placeholder="参加者へのメッセージ"><button>送信</button></form>
+<p><button id="refresh">入室する</button></p><small>新しい発言は「更新」で確認できます。会話は招待の有効期限まで、社員側の同室者とこの招待の方に表示されます。</small></main>
+<script>
+const el=id=>document.getElementById(id),form=document.querySelector('form'),input=document.querySelector('input')
+let pass=location.hash.slice(1),client=pass?'':sessionStorage.getItem('visitor'),timer
+async function read(text){
+ el('refresh').disabled=true
+ try{
+  const r=await fetch('/visit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pass,client,text})})
+  const v=await r.json()
+  if(v.error)throw Error(v.error)
+  if(v.client){pass='';client=v.client;sessionStorage.setItem('visitor',client);history.replaceState(null,'','/visit')}
+  el('title').textContent='会議室 '+v.room+' ・ '+v.label+' 様'
+  el('info').textContent='有効期限 '+new Date(v.exp).toLocaleString()
+  form.hidden=false
+  el('refresh').textContent='更新'
+  el('lines').replaceChildren(...v.lines.map(m=>{const p=document.createElement('p');p.textContent=m.speaker+'　'+new Date(m.at).toLocaleTimeString()+'\n'+m.body;return p}))
+  el('lines').scrollTop=el('lines').scrollHeight
+  if(text)input.value=''
+  clearTimeout(timer);timer=setTimeout(()=>location.reload(),Math.max(0,v.exp-Date.now()))
+ }catch(e){el('info').textContent=e.message;form.hidden=true;el('lines').replaceChildren()}
+ finally{el('refresh').disabled=false}
+}
+el('refresh').onclick=()=>read()
+form.onsubmit=e=>{e.preventDefault();read(input.value)}
+if(client)read()
+</script></html>

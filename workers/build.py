@@ -288,12 +288,19 @@ def build_assets():
     app=app.replace("groups[x.g]+' ・ '+esc(x.place)", "esc(whereabouts(x))+' ・ '+esc(x.place)")
     app=app.replace("[x.name,x.nick].some", "[x.name,x.nick,whereabouts(x)].some").replace("名前を入力", "名前・部署・場所を入力")
     app=app.replace("function spotKey(x){","function spotKey(x){if(x.lockedOut)return '';").replace("function spotOf(x){","function spotOf(x){if(x.lockedOut)return '';")
+    app=app.replace("modal('オフィス管理',", """modal('オフィス管理','<button class="wide primary" onclick="operations()">運用管理・セキュリティ</button>'+""")
+    app=app.replace("else spacePacket(m)", "else if(['boardUpdate','visitorUpdate'].includes(m.type))roomUpdate(m);else spacePacket(m)")
+    app=app.replace(" <small>同じエリアの人だけ", """ ${meeting?roomTools():''}
+ <small>同じエリアの人だけ""")
+    app=app.replace("modal('自分の設定',roleBadge(x)+", """modal('自分の設定',roleBadge(x)+'<button class=wide onclick="opRun(deviceUI)">ログイン端末</button>'+""")
+    app=resource("operations.js")+"\n"+app
     app=resource("collaboration.js")+"\n"+app
     app=resource("notifications.js")+"\n"+app
     return {
         "index.html": open(os.path.join(TEAM, "index.html"), encoding="utf-8").read(),
         "app.js": app,
-        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css"),
+        "visitor.html": resource("visitor.html"),
+        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css") + resource("operations.css"),
     }
 
 

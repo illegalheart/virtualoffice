@@ -47,6 +47,10 @@ function openOffers(){
 }
 let previousCollab,offerTimer
 function refreshCollab(){
+ const activeRoom=box.querySelector('[data-room]')?.dataset.room
+ if(box.open&&activeRoom&&activeRoom!==areaKey())box.close()
+ if(!$('deptBtn'))$('tools').insertAdjacentHTML('beforeend','<button id=deptBtn onclick="teamUI()">部署管理</button>')
+ $('deptBtn').hidden=data.teamScope==null
  if(!$('travelBtn'))$('tools').insertAdjacentHTML('beforeend','<button id=travelBtn onclick="openOffers()"></button><button id=pinsBtn onclick="openPins()"></button>')
  const active=(data.offers||[]).filter(o=>o.exp>Date.now()),incoming=active.filter(o=>o.dst===uid),pins=data.pins||[]
  function count(el,label,n){

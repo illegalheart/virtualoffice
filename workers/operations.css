@@ -1,0 +1,17 @@
+.ops{display:grid;gap:12px;overflow-wrap:anywhere}
+.ops .opsGrid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,174px),1fr))}
+.opsGrid button{text-align:left;padding:14px;background:#f4f7ff}
+.ops article,.ops summary{background:#f4f8ff;padding:12px;border-radius:12px}
+.ops summary{cursor:pointer}
+.ops small{display:block;margin:4px 0;color:#4b5a7c}
+.ops input,.ops select,.ops textarea{width:100%;min-width:0;box-sizing:border-box;margin-top:5px}
+.ops article p,.ops pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.ops .warn{color:#9e351c;background:#fff0e9;padding:10px;border-radius:10px}
+.ops button{white-space:normal}
+.ops progress{width:100%;accent-color:#4547bd}
+.ops .entries{max-height:42vh;overflow:auto;display:grid;gap:8px}
+.ops a{color:#353fa1;text-decoration:underline}
+.ops textarea{resize:vertical}
+.ops .row{flex-wrap:wrap}
+.ops .row>*{flex:1 1 100px}
+.ops [hidden]{display:none}

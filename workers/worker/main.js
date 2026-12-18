@@ -156,6 +156,7 @@ export class Office {
         if (!cols.includes(col))
           this.run(`ALTER TABLE ${table} ADD COLUMN ${col} INTEGER DEFAULT 0`);
     }
+    this.setupOperations();
     this.meetings=new Map();
     this.run("CREATE TABLE IF NOT EXISTS activity(uid INTEGER PRIMARY KEY, last INTEGER)");
     this.activity=new Map(this.all("SELECT uid,last FROM activity").map(r=>[r.uid,r.last]));
@@ -168,6 +169,289 @@ export class Office {
     for(const p of this.data.people)if(!this.activity.has(p.id))this.touch(p.id);
     this.expireIdle(Date.now());
   }
+  setupOperations(){
+    for(const schema of [
+      "delegates(uid INTEGER PRIMARY KEY,g INTEGER)",
+      "events(id INTEGER PRIMARY KEY,actor INTEGER,detail TEXT,at INTEGER)",
+      "device(sid TEXT PRIMARY KEY,ref TEXT UNIQUE,agent TEXT,last INTEGER)",
+      "tickets(id INTEGER PRIMARY KEY,code TEXT UNIQUE,issuer INTEGER,g INTEGER,exp INTEGER,issued INTEGER,uses INTEGER,quota INTEGER)",
+      "boards(room TEXT PRIMARY KEY,body TEXT,version INTEGER,author INTEGER,at INTEGER)",
+      "minutes(id INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT,body TEXT,author INTEGER,at INTEGER)",
+      "visits(id INTEGER PRIMARY KEY AUTOINCREMENT,issuer INTEGER,room TEXT,label TEXT,exp INTEGER,pass TEXT UNIQUE,client TEXT UNIQUE,revoked INTEGER)",
+      "reception(id INTEGER PRIMARY KEY,visit INTEGER,speaker TEXT,body TEXT,at INTEGER)",
+      "daily(date TEXT PRIMARY KEY,hits INTEGER)",
+      "vault(id INTEGER PRIMARY KEY,k TEXT)"
+    ])this.run("CREATE TABLE IF NOT EXISTS "+schema);
+    this.run("INSERT OR IGNORE INTO tickets(code,issuer,g,exp,issued,uses,quota) SELECT code,issuer,g,exp,exp-86400000,0,1 FROM invites");
+    this.run("INSERT OR IGNORE INTO vault VALUES(1,?)",token());
+  }
+  record(actor,detail){
+    this.run("INSERT INTO events(actor,detail,at) VALUES(?,?,?)",actor,detail,Date.now());
+  }
+  device(sid,agent){
+    const now=Date.now();
+    let d=this.one("SELECT ref,last FROM device WHERE sid=?",sid);
+    if(!d){
+      d={ref:token()};
+      this.run("INSERT INTO device VALUES(?,?,?,?)",sid,d.ref,(agent||"不明").slice(0,220),now);
+    }else if(now-d.last>=60000)this.run("UPDATE device SET last=? WHERE sid=?",now,sid);
+    return d.ref;
+  }
+  devicePanel(uid,sid,b){
+    const role=this.roleOf(uid);
+    const allowed=id=>id===uid||role==="master"||(role==="admin"&&this.roleOf(id)==="member");
+    if(b.ref){
+      const d=this.one("SELECT s.uid,s.sid FROM device d JOIN sessions s ON s.sid=d.sid WHERE d.ref=?",str(b.ref,64));
+      check(d&&allowed(d.uid)&&d.sid!==sid,"この端末は対象外です");
+      this.run("DELETE FROM sessions WHERE sid=?",d.sid);
+      this.run("DELETE FROM device WHERE sid=?",d.sid);
+      this.record(uid,"端末をログアウト ・ "+this.data.people[d.uid].name);
+      for(const ws of this.ctx.getWebSockets()){
+        const a=ws.deserializeAttachment();
+        if(a?.uid===d.uid&&(!a.device||a.device===b.ref))try{ws.close(4001,"signed out")}catch{}
+      }
+    }
+    for(const s of this.all("SELECT sid FROM sessions WHERE exp>? AND sid NOT IN (SELECT sid FROM device)",Date.now()))
+      this.run("INSERT INTO device VALUES(?,?,?,?)",s.sid,token(),"更新前の端末",0);
+    return this.all("SELECT s.uid,s.exp,d.agent,d.last,d.ref,s.sid=? AS current FROM sessions s JOIN device d ON d.sid=s.sid WHERE s.exp>? ORDER BY d.last DESC",sid,Date.now()).filter(d=>allowed(d.uid));
+  }
+  scope(uid){return this.one("SELECT g FROM delegates WHERE uid=?",uid)?.g??null}
+  authorizeGroup(uid,g){
+    num(g,this.data.names.length);
+    check(this.roleOf(uid)!=="member"||this.scope(uid)===g,"担当部署のみ操作できます");
+  }
+  issueTicket(uid,b){
+    this.authorizeGroup(uid,b.g);
+    const code=token().slice(0,16),now=Date.now(),exp=now+3600000*(num((b.hours??24)-1,168)+1),quota=num((b.quota??1)-1,40)+1;
+    this.run("INSERT INTO invites VALUES(?,?,?,?)",code,uid,b.g,exp);
+    this.run("INSERT INTO tickets(code,issuer,g,exp,issued,uses,quota) VALUES(?,?,?,?,?,0,?)",code,uid,b.g,exp,now,quota);
+    this.record(uid,"社員招待 ・ "+this.data.names[b.g]+" / "+quota+"名");
+    return {code,exp};
+  }
+  ticketPanel(uid,b){
+    this.authorizeGroup(uid,b.g);
+    if(b.id){
+      const item=this.one("SELECT code FROM tickets WHERE id=? AND g=?",num(b.id,1e12),b.g);
+      check(item);
+      this.run("DELETE FROM invites WHERE code=?",item.code);
+      this.record(uid,"社員招待を失効 #"+b.id);
+    }
+    return this.all("SELECT t.id,t.issuer,t.issued,t.exp,t.uses,t.quota,substr(t.code,-4) suffix,i.code FROM tickets t LEFT JOIN invites i ON i.code=t.code AND i.exp>? WHERE t.g=? ORDER BY i.code IS NOT NULL DESC,t.id DESC LIMIT 200",Date.now(),b.g);
+  }
+  officeTeam(uid,b){
+    const d=this.data;
+    if(b.op==="delegate"){
+      check(this.roleOf(uid)==="master");
+      const id=num(b.target,d.people.length),p=d.people[id];
+      check(!p.deleted&&!p.suspended&&this.roleOf(id)==="member");
+      this.run("DELETE FROM invites WHERE issuer=?",id);
+      if(b.g===null)this.run("DELETE FROM delegates WHERE uid=?",id);
+      else this.run("INSERT OR REPLACE INTO delegates VALUES(?,?)",id,num(b.g,d.names.length));
+      this.record(uid,p.name+" ・ 部署別管理者 "+(d.names[b.g]||"解除"));
+      this.broadcast();
+    }
+    if(b.op==="delegate"||b.op==="delegates"){
+      check(this.roleOf(uid)==="master");
+      return this.all("SELECT * FROM delegates");
+    }
+    this.authorizeGroup(uid,b.g);
+    check(b.rev===(d.rev||0),"最新の画面を開き直してください");
+    const group=d.names[b.g];
+    if(b.op==="themeTeam"){
+      d.themes[b.g]=num(b.theme,this.capacity(b.g)===40?4:15);
+      this.record(uid,group+" 内装変更 #"+b.theme);
+    }else{
+      const p=d.people[num(b.target,d.people.length)],name=str(b.name,120),seat=num(b.seat,this.capacity(b.g));
+      check(name&&p.g===b.g&&!p.deleted&&this.roleOf(p.id)==="member"&&!d.people.some(x=>!x.deleted&&x.g===b.g&&x.id!==p.id&&x.seat===seat),"対象または空席を確認してください");
+      this.record(uid,group+" ・ "+p.name+" 席"+(p.seat+1)+" → "+name+" 席"+(seat+1));
+      Object.assign(p,{name,seat});
+    }
+    d.rev=(d.rev||0)+1;this.persist();this.broadcast();
+    return {ok:true};
+  }
+  async importTeam(uid,sid,b){
+    const rows=b.rows;
+    check(Array.isArray(rows)&&rows.length>0&&rows.length<=100,"一度に100名までです");
+    this.throttle("staff"+uid,12,60000);
+    const codes=await Promise.all(rows.map(async()=>{const code=token().slice(0,24);return {code,hash:await sha256hex(code)}}));
+    const d=this.data,people=d.people.map(p=>({...p})),seen=new Set(),created=[],updated=[];
+    check(this.roleOf(uid)==="master"&&this.one("SELECT uid FROM sessions WHERE sid=? AND exp>?",sid,Date.now())?.uid===uid&&b.rev===(d.rev||0),"権限または社員情報が変わりました");
+    rows.forEach((row,i)=>{
+      const email=str(row.email,160).toLowerCase(),name=str(row.name,120),g=d.names.indexOf(row.group);
+      check(name&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&!seen.has(email)&&g>=0&&d.names.lastIndexOf(row.group)===g,(i+2)+"行目の氏名・メール・部署名を確認してください");
+      seen.add(email);
+      const old=this.one("SELECT id FROM auth WHERE email=?",email);
+      if(old){
+        const p=people[old.id];
+        check(this.roleOf(p.id)==="member"&&!p.deleted&&!p.suspended,"管理者・停止中の社員は対象外です");
+        updated.push({email,from:p.name+" / "+d.names[p.g],name,group:row.group});
+        if(p.g!==g)Object.assign(p,{seat:-1,spot:"",mode:-1});
+        Object.assign(p,{g,name});
+      }else{
+        const id=people.length;
+        created.push({id,name,email,group:row.group,...codes[i]});
+        people.push({id,name,g,seat:-1,hair:id%3,tint:id%6,shirt:id%6,glasses:false,mode:-1,place:"未設定",pref:"通常",note:"",fav:[]});
+      }
+    });
+    for(const p of people.filter(x=>!x.deleted&&x.seat<0)){
+      let seat=0;
+      while(people.some(y=>y.g===p.g&&y.seat===seat))seat++;
+      check(seat<this.capacity(p.g),d.names[p.g]+" は満席です");p.seat=seat;
+    }
+    if(!b.apply)return {updated,created:created.map(({name,email,group})=>({name,email,group}))};
+    const exp=Date.now()+86400000,next={...d,people,rev:(d.rev||0)+1};
+    this.ctx.storage.transactionSync(()=>{
+      for(const p of created){
+        this.run("INSERT INTO auth VALUES(?,?,?,?)",p.id,p.email,token(),token());
+        this.run("INSERT INTO recovery VALUES(?,?,?,?)",p.id,uid,p.hash,exp);
+      }
+      this.run("UPDATE state SET body=? WHERE id=1",JSON.stringify(next));
+      this.record(uid,"CSV登録 "+created.length+"名 / 更新 "+updated.length+"名 ・ "+[...created,...updated].map(p=>p.name).join("、"));
+    });
+    this.data=next;
+    if(this.cleanRooms())this.persist();
+    this.broadcast();
+    return {updated,created:created.map(({name,email,code})=>({name,email,code})),exp};
+  }
+  meetingRoom(uid,room){
+    check(this.roomExists(room)&&room.includes(":m")&&this.locationKey(this.data.people[uid])===room,"会議室に入ってください");
+  }
+  signalRoom(room,type){
+    for(const ws of this.ctx.getWebSockets()){
+      const a=ws.deserializeAttachment();
+      if(a?.exp>Date.now()&&this.locationKey(this.data.people[a.uid])===room)
+        try{ws.send(JSON.stringify({type,room}))}catch{}
+    }
+  }
+  board(uid,b){
+    const room=b.room,now=Date.now();
+    this.meetingRoom(uid,room);
+    const current=this.one("SELECT * FROM boards WHERE room=?",room)||{version:0,body:""};
+    if(b.body!==undefined){
+      const body=str(b.body,6000);
+      check(current.version===b.version,"他の参加者が更新しました。下書きをコピーして最新版を開いてください");
+      check(body||!b.archive,"議事録の本文が空です");
+      this.throttle("board"+uid,30,60000);
+      Object.assign(current,{room,body,version:now>current.version?now:current.version+1,author:uid,at:now});
+      this.run("INSERT OR REPLACE INTO boards VALUES(?,?,?,?,?)",room,body,current.version,uid,now);
+      if(b.archive)this.run("INSERT INTO minutes(room,body,author,at) VALUES(?,?,?,?)",room,body,uid,now);
+      this.signalRoom(room,"boardUpdate");
+    }
+    return {...current,minutes:this.all("SELECT * FROM minutes WHERE room=? ORDER BY id DESC LIMIT 30",room)};
+  }
+  visitPanel(uid,b){
+    check(this.roleOf(uid)!=="member");
+    if(b.op==="newVisit"){
+      const label=str(b.label,60),room=b.room,pass=token(),exp=Date.now()+num(b.minutes,1441)*60000;
+      this.meetingRoom(uid,room);
+      check(label&&b.minutes>=5&&!this.data.roomLocks?.[room],"来客名・時間・解錠を確認してください");
+      this.run("INSERT INTO visits(issuer,room,label,exp,pass,revoked) VALUES(?,?,?,?,?,0)",uid,room,label,exp,pass);
+      this.record(uid,"来客招待 "+label+" ・ "+room);
+      return {pass,exp};
+    }
+    if(b.id){
+      this.run("UPDATE visits SET revoked=1,client=NULL,pass=NULL WHERE id=?",num(b.id,1e12));
+      this.run("DELETE FROM reception WHERE visit=?",b.id);
+      this.record(uid,"来客招待を失効 #"+b.id);
+    }
+    return this.all("SELECT id,issuer,room,label,exp,revoked,client IS NOT NULL AS joined FROM visits ORDER BY exp>? DESC,id DESC LIMIT 150",Date.now());
+  }
+  reception(uid,b){
+    const external=uid===null;
+    const row=external?this.one("SELECT * FROM visits WHERE "+(b.pass?"pass":"client")+"=?",str(b.pass||b.client,64)):this.one("SELECT * FROM visits WHERE id=?",num(b.id,1e12));
+    check(row&&!row.revoked&&row.exp>Date.now(),"招待が無効か期限切れです");
+    const {room,id,label,exp}=row;
+    check(this.roomExists(room)&&!this.data.roomLocks?.[room]&&this.locationKey(this.data.people[row.issuer])===room&&this.roleOf(row.issuer)!=="member","招待者の入室・解錠をお待ちください");
+    if(!external)this.meetingRoom(uid,room);
+    let client;
+    if(external&&b.pass){
+      client=token();
+      this.run("UPDATE visits SET pass=NULL,client=? WHERE id=?",client,id);
+      this.record(row.issuer,"招待した来客が入室 "+label+" ・ "+room);
+    }
+    if(b.text){
+      this.throttle("visitor"+id+":"+uid,20,60000);
+      const text=str(b.text,400);
+      check(text);
+      this.run("INSERT INTO reception(visit,speaker,body,at) VALUES(?,?,?,?)",id,external?"来客 ・ "+label:"社員 ・ "+this.data.people[uid].name,text,Date.now());
+      this.run("DELETE FROM reception WHERE visit=? AND id NOT IN (SELECT id FROM reception WHERE visit=? ORDER BY id DESC LIMIT 50)",id,id);
+    }
+    if(b.text||client)this.signalRoom(room,"visitorUpdate");
+    return {client,label,exp,room:Number(room.split(":m")[1])+1,lines:this.all("SELECT speaker,body,at FROM reception WHERE visit=? ORDER BY id",id)};
+  }
+  async snapshot(uid,sid,b){
+    this.throttle("vault"+uid,8,60000);
+    const auth=this.one("SELECT * FROM auth WHERE id=?",uid);
+    const hash=await hashPw(str(b.confirm,150),auth.salt);
+    const guard=()=>check(this.roleOf(uid)==="master"&&this.one("SELECT uid FROM sessions WHERE sid=? AND exp>?",sid,Date.now())?.uid===uid&&timingSafeEqual(hash,this.one("SELECT hash FROM auth WHERE id=?",uid)?.hash),"マスター本人のパスワードが必要です");
+    const bytes=s=>Uint8Array.from(atob(s.replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0));
+    const key=await crypto.subtle.importKey("raw",bytes(this.one("SELECT k FROM vault").k),"AES-GCM",false,["encrypt","decrypt"]);
+    guard();
+    const tables=["messages","group_chat","desk_notes","boards","minutes"];
+    const d=this.data,ids=this.all("SELECT id,email FROM auth ORDER BY id");
+    if(b.op==="backup"){
+      const data={names:d.names,themes:d.themes,sizes:d.sizes,posts:d.posts,people:d.people.map(({id,name,g,seat})=>({id,name,g,seat}))};
+      const at=Date.now(),payload={ids,data,at};
+      for(const table of tables)payload[table]=this.all("SELECT * FROM "+table);
+      const raw=enc.encode(JSON.stringify(payload)),iv=crypto.getRandomValues(new Uint8Array(12));
+      check(raw.length<5000000,"バックアップ上限の5MBを超えています");
+      const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,raw);
+      guard();this.record(uid,"暗号化バックアップ作成");
+      return {format:1,iv:b64url(iv),cipher:b64url(cipher)};
+    }
+    const f=b.file;
+    check(f.format===1);
+    const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes(f.iv)},key,bytes(f.cipher));
+    guard();
+    const snap=JSON.parse(new TextDecoder().decode(plain)),cur=this.data;
+    check(JSON.stringify(this.all("SELECT id,email FROM auth ORDER BY id"))===JSON.stringify(snap.ids)&&cur.people.length===snap.data.people.length,"社員の登録・削除後はこのファイルを復元できません");
+    if(b.preview)return {at:snap.at,count:snap.ids.length,groups:snap.data.names.length,rev:cur.rev||0};
+    check(b.at===snap.at&&b.rev===(cur.rev||0),"復元対象を確認してください");
+    const next={...snap.data,rev:b.rev+1,people:cur.people.map((p,i)=>({...p,...snap.data.people[i],spot:"",mode:-1}))};
+    this.ctx.storage.transactionSync(()=>{
+      for(const t of tables){
+        this.run("DELETE FROM "+t);
+        for(const row of snap[t]){
+          const values=Object.values(row);
+          this.run("INSERT INTO "+t+" VALUES("+values.map(()=>"?").join(",")+")",...values);
+        }
+      }
+      this.run("UPDATE state SET body=? WHERE id=1",JSON.stringify(next));
+      this.run("DELETE FROM invites");this.run("DELETE FROM delegates");
+      this.run("UPDATE visits SET revoked=1,client=NULL,pass=NULL");
+      this.run("DELETE FROM reception");
+      this.record(uid,"復元 ・ "+new Date(snap.at).toISOString());
+    });
+    this.data=next;this.history.clear();this.meetings.clear();this.broadcast();
+    return {ok:true};
+  }
+  async accountToday(){
+    // Optional, read-only Cloudflare Analytics credentials. Never use deployment credentials.
+    const {ANALYTICS_ACCOUNT:accountTag,ANALYTICS_READ_TOKEN:auth}=this.env;
+    if(!accountTag||!auth)return null;
+    const now=new Date(),end=now.toISOString(),start=end.slice(0,10)+"T00:00:00Z";
+    if(this.stats?.start===start&&now-this.stats.at<300000)return this.stats;
+    try{
+      const query=`query Usage($accountTag:string,$start:string,$end:string){
+        viewer{accounts(filter:{accountTag:$accountTag}){
+          workersInvocationsAdaptive(limit:1,filter:{datetime_geq:$start,datetime_leq:$end}){sum{requests errors}}
+        }}
+      }`;
+      const r=await timeoutFetch("https://api.cloudflare.com/client/v4/graphql",{
+        method:"POST",headers:{Authorization:"Bearer "+auth,"Content-Type":"application/json"},
+        body:JSON.stringify({query,variables:{accountTag,start,end}})
+      },5000);
+      const v=await r.json(),sum=v.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive?.[0]?.sum;
+      if(!r.ok||v.errors?.length||!Number.isFinite(sum?.requests))return {error:true};
+      return this.stats={start,at:+now,requests:sum.requests,errors:sum.errors};
+    }catch{return {error:true}}
+  }
+
+  flushDaily(){
+    if(!this.hits)return;
+    this.run("INSERT INTO daily(date,hits) VALUES(?,?) ON CONFLICT(date) DO UPDATE SET hits=hits+excluded.hits",this.utc,this.hits);
+    this.hits=0;
+  }
   seedMaster() {
     this.run("INSERT OR IGNORE INTO office_roles(uid,role) SELECT id,'master' FROM auth WHERE id=0 AND NOT EXISTS(SELECT 1 FROM office_roles WHERE role='master')");
   }
@@ -179,6 +463,7 @@ export class Office {
     this.invalidateTransfer(id);
     if(this.cleanRooms())this.persist();
     this.dropMeeting(id);
+    this.run("UPDATE visits SET revoked=1,pass=NULL,client=NULL WHERE issuer=?",id);
     this.run("DELETE FROM sessions WHERE uid=?", id);
     this.run("DELETE FROM invites WHERE issuer=?", id);
     this.run("DELETE FROM recovery WHERE uid=? OR actor=?", id,id);
@@ -189,6 +474,7 @@ export class Office {
     }
   }
   audit(actor, target, action) {
+    this.record(actor,"アカウント "+({reset:"パスワード再設定",rescue:"復旧コード発行",issue:"再設定コード発行",end:"全端末ログアウト",suspend:"利用停止",resume:"利用再開"}[action]||action)+" ・ "+this.data.people[target]?.name);
     this.run("INSERT INTO account_log(actor,target,action,at) VALUES(?,?,?,?)",actor,target,action,Date.now());
   }
   async resetPassword(b, ip) {
@@ -299,6 +585,7 @@ export class Office {
       const status={accept:"accepted",cancel:"cancelled",decline:"declined"}[action];
       this.run("UPDATE master_transfers SET status=?,ended=? WHERE id=?",status,now,row.id);
     });
+    this.record(uid,"マスター譲渡 "+({request:"申請",cancel:"取消",accept:"承認",decline:"辞退"}[action]));
     this.broadcast();
     return {ok:true};
   }
@@ -316,7 +603,10 @@ export class Office {
       else this.run("DELETE FROM office_roles WHERE uid=? AND role='admin'", id);
       this.run("INSERT INTO role_changes(actor,target,role,at) VALUES(?,?,?,?)", actor, id, b.role, Date.now());
     });
-    if (b.role === "member") this.run("DELETE FROM invites WHERE issuer=?", id);
+    this.run("DELETE FROM delegates WHERE uid=?",id);
+    this.run("DELETE FROM invites WHERE issuer=?",id);
+    this.run("UPDATE visits SET revoked=1,pass=NULL,client=NULL WHERE issuer=?",id);
+    this.record(actor,"権限変更 "+this.data.people[id].name+" → "+b.role);
   }
 
   throttle(k, limit, ms) {
@@ -390,6 +680,11 @@ export class Office {
   cleanup(now) {
     if (now - this.lastCleanup < 60000) return;
     this.lastCleanup = now;
+    this.flushDaily();
+    this.run("DELETE FROM device WHERE sid NOT IN (SELECT sid FROM sessions)");
+    this.run("DELETE FROM reception WHERE visit IN (SELECT id FROM visits WHERE exp<=?)",now);
+    this.run("DELETE FROM events WHERE at<?",now-90*86400000);
+    this.run("UPDATE visits SET client=NULL,pass=NULL WHERE exp<=? AND (client IS NOT NULL OR pass IS NOT NULL)",now);
     this.run("UPDATE master_transfers SET status='expired',ended=expires WHERE status='pending' AND expires<=?",now);
     this.run("DELETE FROM recovery WHERE exp<?", now);
     this.run("DELETE FROM sessions WHERE exp<?", now);
@@ -443,6 +738,7 @@ export class Office {
     const groupMessages = this.recent("group:"+me.g, "SELECT id,src,body,t,edited,deleted FROM group_chat WHERE g=? ORDER BY id DESC LIMIT 100", me.g);
     return {
       transferPending: !!transfer && (transfer.sender===uid||transfer.recipient===uid),
+      teamScope:this.scope(uid),
       ...this.collaborationState(uid),
       uid, people, dmReady: this.chatTokens.get(uid)?.exp > now, suggest: me.suggest,
       groupMessages, names: cur.names, themes: cur.themes, sizes: cur.sizes || cur.names.map(() => 1),
@@ -776,6 +1072,10 @@ export class Office {
   webSocketMessage(ws, message) {
     const att=ws.deserializeAttachment();
     if (!att || att.exp<=Date.now() || this.data.people[att.uid]?.suspended) { ws.close(4001,"session ended"); return; }
+    if(message==="ping"&&att.device){
+      if(!this.one("SELECT 1 FROM device JOIN sessions USING(sid) WHERE ref=?",att.device)){ws.close(4001,"signed out");return}
+      this.run("UPDATE device SET last=? WHERE ref=? AND last<?",Date.now(),att.device,Date.now()-60000);
+    }
     if (message!=="ping") {
       if(typeof message!=="string" || message.length>1800)return;
       try { this.spaceEvent(ws,att,JSON.parse(message)); }
@@ -798,6 +1098,9 @@ export class Office {
   async fetch(request) {
     const url = new URL(request.url);
     const origin = url.origin, path = url.pathname, now = Date.now();
+    const utc=new Date(now).toISOString().slice(0,10);
+    if(this.utc!==utc){this.flushDaily();this.utc=utc;this.hits=0}
+    if(++this.hits>=25)this.flushDaily();
     const headers = new Headers({
       "Cache-Control": "no-store",
       "X-Frame-Options": "DENY",
@@ -817,11 +1120,14 @@ export class Office {
     const sess = sid ? this.one("SELECT uid,exp FROM sessions WHERE sid=?", sid) : null;
     const uid = sess && !this.data.people[sess.uid]?.suspended && sess.exp > now ? sess.uid : null;
     const x = uid === null ? undefined : this.data.people[uid];
+    const agent=request.headers.get("user-agent");
+    const device=x?this.device(sid,agent):null;
     const login = (id) => {
       check(!this.data.people[id]?.suspended && !this.data.people[id]?.deleted,"ログインできません。管理者にお問い合わせください");
       const k = token();
       if (sid) this.run("DELETE FROM sessions WHERE sid=?", sid);
       this.run("INSERT INTO sessions VALUES(?,?,?)", k, id, Date.now() + 86400000);
+      this.device(k,agent);
       headers.append("Set-Cookie", cookie("dotSession", k, 86400));
       this.touch(id);
       const p=this.data.people[id];
@@ -838,7 +1144,7 @@ export class Office {
         if (!x) return json({ error: "ログインしてください" }, 401);
         const pair = new WebSocketPair();
         this.ctx.acceptWebSocket(pair[1]);
-        pair[1].serializeAttachment({ uid, exp: sess.exp, compact:url.searchParams.get("compact")==="1" });
+        pair[1].serializeAttachment({ uid, device, exp: sess.exp, compact:url.searchParams.get("compact")==="1" });
         this.seen.set(uid, now);
         await this.ensureAlarm();
         this.broadcast(); // 本人の初期状態 + 他の人へのオンライン通知を兼ねる
@@ -903,11 +1209,17 @@ export class Office {
         return redirect("/");
       }
 
+      if(path==="/visit"){
+        check(request.method==="POST"&&request.headers.get("origin")===origin&&request.headers.get("content-type")==="application/json");
+        this.throttle("guest-ip"+request.headers.get("cf-connecting-ip"),90,60000);
+        const raw=await request.text();check(raw.length<4096);
+        return json(this.reception(null,JSON.parse(raw)));
+      }
       if (path !== "/api") return new Response(null, { status: 404, headers });
       check(request.method === "POST" && request.headers.get("origin") === origin &&
         (request.headers.get("content-type") || "").startsWith("application/json"));
       const text = await request.text();
-      check(text.length < 100000);
+      check(text.length < 100000||(x&&this.roleOf(uid)==="master"&&text.length<7000000));
       const b = JSON.parse(text), op = b.op;
       const data = this.data;
       if (x && (x.deleted || x.suspended || this.one("SELECT uid FROM sessions WHERE sid=?",sid)?.uid!==uid))
@@ -973,9 +1285,15 @@ export class Office {
           check(seat < this.capacity(g), "満席です");
           this.run("INSERT INTO auth VALUES(?,?,?,?)", id, email, salt, hash);
           data.people.push({ id, g, seat, name, hair: id % 3, tint: id % 6, shirt: id % 6, glasses: false, mode: -1, place: "未設定", pref: "通常", note: "", fav: [] });
+          data.rev=(data.rev||0)+1;
           this.persist();
           if (id === 0) this.seedMaster();
-          if (invite) this.run("DELETE FROM invites WHERE code=?", code);
+          if(invite){
+            this.run("UPDATE tickets SET uses=uses+1 WHERE code=?",code);
+            const ticket=this.one("SELECT id,uses,quota FROM tickets WHERE code=?",code);
+            if(!ticket||ticket.uses>=ticket.quota)this.run("DELETE FROM invites WHERE code=?",code);
+            this.record(id,"社員登録 ・ 招待 #"+ticket?.id);
+          }
           login(id);
         }
         this.broadcast();
@@ -987,6 +1305,27 @@ export class Office {
       if(op!=="state")this.touch(uid);
       const role = this.roleOf(uid), manager = role === "master" || role === "admin";
 
+      if(op==="devices")return json(this.devicePanel(uid,sid,b));
+      if(op==="board")return json(this.board(uid,b));
+      if(op==="visitorChat")return json(this.reception(uid,b));
+      if(op==="roomGuests"){
+        this.meetingRoom(uid,b.room);
+        return json(this.all("SELECT id,label,exp,client IS NOT NULL AS joined FROM visits WHERE room=? AND revoked=0 AND exp>?",b.room,now));
+      }
+      if(["newVisit","visits"].includes(op))return json(this.visitPanel(uid,b));
+      if(op==="tickets")return json(this.ticketPanel(uid,b));
+      if(["delegate","delegates","themeTeam","editTeam"].includes(op))return json(this.officeTeam(uid,b));
+      if(op==="csv"){check(role==="master");return json(await this.importTeam(uid,sid,b))}
+      if(op==="backup"||op==="restore"){check(role==="master");return json(await this.snapshot(uid,sid,b))}
+      if(op==="events"){
+        check(manager);
+        return json(this.all("SELECT * FROM events ORDER BY id DESC LIMIT 200"));
+      }
+      if(op==="usage"){
+        check(manager);
+        this.flushDaily();
+        return json({account:await this.accountToday(),days:this.all("SELECT * FROM daily ORDER BY date DESC LIMIT 7"),storage:this.sql.databaseSize||0,online:this.ctx.getWebSockets().length});
+      }
       if (op === "manageAccess" || op === "accessLog") {
         check(manager,"管理者のみ操作できます");
         if(op==="accessLog") return json(this.all("SELECT * FROM account_log ORDER BY id DESC LIMIT 50"));
@@ -1013,6 +1352,8 @@ export class Office {
           "マスターと自分は削除できません");
         // ログイン情報・権限・連携・セッション・発行した招待を消す
         this.revoke(target);
+        this.record(uid,"社員削除 "+data.people[target].name);
+        this.run("DELETE FROM delegates WHERE uid=?",target);
         this.run("DELETE FROM desk_notes WHERE dst=?",target);
         this.run("DELETE FROM auth WHERE id=?", target);
         this.run("DELETE FROM office_roles WHERE uid=?", target);
@@ -1079,12 +1420,7 @@ export class Office {
         return json({ email: value, url: isG(p) ? "https://chat.google.com/" : "https://teams.live.com/" });
       }
       if (op === "stop") this.sources.delete(uid);
-      if (op === "invite") {
-        check(manager, "管理者のみ招待できます");
-        const code = token().slice(0, 16);
-        this.run("INSERT INTO invites VALUES(?,?,?,?)", code, uid, num(b.g, data.names.length), now + 86400000);
-        return json({ code });
-      }
+      if(op==="invite")return json(this.issueTicket(uid,b));
       if (op === "seat") {
         const seat = num(b.seat, this.capacity(x.g));
         check(x.g === b.group && !data.people.some((y) => y.g === x.g && y.seat === seat),
@@ -1153,11 +1489,13 @@ export class Office {
           used.add(g * 100 + seat);
           return { ...u, name: n, g, seat };
         });
+        const diff=users.filter((p,i)=>["name","seat","g"].some(k=>p[k]!==data.people[i][k])).map(p=>p.name+" → "+names[p.g]+" 席"+(p.seat+1));
         this.data = {
           names, themes: themes.map((t,i) => num(t, sizes[i]===4?4:15)), sizes,
           posts: posts.map((v) => ({ title: str(v.title, 60), body: str(v.body, 350), g: v.g === -1 ? -1 : num(v.g, names.length) })),
           people: users, rev: b.rev + 1, roomLocks:data.roomLocks,offers:data.offers,
         };
+        this.record(uid,"オフィス設定 ・ "+names.map((n,i)=>n+" 内装"+themes[i]+" サイズ"+sizes[i]).join(" / ")+" ・ お知らせ"+posts.length+"件 "+diff.join("、"));
         this.cleanRooms();
         this.persist();
       }
@@ -1292,6 +1630,11 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     const base = { "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" };
+    if(path==="/visit"){
+      if(request.method==="GET")return new Response(ASSETS["visitor.html"],{headers:{...base,"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
+      if(request.method==="POST")return env.OFFICE.get(env.OFFICE.idFromName("office")).fetch(request);
+      return new Response(null,{status:405});
+    }
     if (path === "/gate") return handleGate(request, base);
     if (!(await gateOk(request))) {
       if (path === "/api")
