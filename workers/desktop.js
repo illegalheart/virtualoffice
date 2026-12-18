@@ -1,8 +1,21 @@
 async function openDesktop(target=uid){
  const viewing=target!==uid
- const [saved,icons]=await Promise.all([viewing?api('viewDesktop',{target}):api('desktop'),tabletopArt.images()])
- if(viewing&&!person(target)?.deskPublished)return
+ const saved=await (viewing?api('viewDesktop',{target}):api('desktop'))
  const {names,groups:categories,woods}=tabletopArt
+ let icons
+ const available=k=>Number.isInteger(k)&&k>=0&&k<names.length&&icons?.[k]?.width>0&&icons[k].height>0
+ for(const retry of [false,true]){
+  try{
+   icons=await tabletopArt.images(retry)
+   if(names.every((_,k)=>available(k)))break
+  }catch{
+   if(retry){
+    modal('マイデスク','<p>小物画像を読み込めませんでした。保存済みの配置はそのままです。</p><button class="primary wide" onclick="location.reload()">画面を更新する</button>')
+    return
+   }
+  }
+ }
+ if(viewing&&!person(target)?.deskPublished)return
  const sample=(kind,x,y,size=1)=>({kind,x,y,size})
  let layout=saved.layout??{wood:0,items:[
   sample(0,750,2400,2),sample(13,2590,2800),sample(20,5010,1050,2),
@@ -11,6 +24,8 @@ async function openDesktop(target=uid){
  let rev=saved.rev,original=JSON.stringify(layout),selection=-1,drag=null,category=0,busy=false
  const history=[],W=336,H=144,resolution=3
  const share=saved.shared===true
+ // Unknown items can come from a newer editor. Never save an incomplete layout.
+ const incomplete=layout.items.some(p=>!available(p?.kind))||!woods[layout.wood]
  modal(viewing?colleague(target)+' さんのデスク':'マイデスク',`<section id="desktopStudio">
   <label class="deskShare"><input type="checkbox" id="shareLayout" ${share?'checked':''}> 保存した配置を社員に公開する</label>
   <div class="woodBar"><span>天板</span>${woods.map(([name,col],i)=>`<button data-wood="${i}" title="${name}"><i style="background:${col}"></i>${name}</button>`).join('')}</div>
@@ -39,7 +54,7 @@ async function openDesktop(target=uid){
  const clamp=(v,max)=>Math.min(max,Math.max(0,Math.round(v)))
  const current=()=>layout.items[selection]
  function wood(){
-  const [,base,light,shine,grain,side,dark]=woods[layout.wood]
+  const [,base,light,shine,grain,side,dark]=woods[layout.wood]||woods[0]
   const rect=(x,y,w,h,color)=>{ctx.fillStyle=color;ctx.fillRect(x,y,w,h)}
   let seed=82
   const rnd=n=>{seed=(seed*16807)%2147483647;return seed%n}
@@ -69,6 +84,7 @@ async function openDesktop(target=uid){
  function draw(){
   wood()
   layout.items.forEach(p=>{
+   if(!available(p?.kind))return
    const {x,y,w,h}=bounds(p)
    const icon=icons[p.kind],fit=Math.min(w/icon.width,h/icon.height)
    const dw=icon.width*fit,dh=icon.height*fit
@@ -88,13 +104,20 @@ async function openDesktop(target=uid){
    }
   }
  }
- if(viewing){
-  studio.dataset.visiting=target
+ if(viewing||incomplete){
+  if(viewing)studio.dataset.visiting=target
   canvas.removeAttribute('tabindex')
   canvas.setAttribute('aria-label','公開中のデスク')
   const label=document.createElement('small')
   label.textContent='閲覧専用 ・ 小物 '+layout.items.length+'個'
   studio.replaceChildren(canvas,label)
+  if(incomplete){
+   label.textContent='一部の小物や天板を表示できないため、閲覧専用で開きました。配置は保存されたままです。'
+   const reload=document.createElement('button')
+   reload.textContent='最新版に更新する'
+   reload.onclick=()=>location.reload()
+   studio.append(reload)
+  }
   draw()
   return
  }
@@ -131,7 +154,7 @@ async function openDesktop(target=uid){
   category=i
   const clean=t=>t.normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96)).trim()
   const query=clean($('deskSearch').value)
-  const matches=names.map((_,k)=>k).filter(k=>query?clean(names[k]+' '+categories[tabletopArt.category(k)]).includes(query):i===-2?k>=96:i===-1||tabletopArt.category(k)===i)
+  const matches=names.map((_,k)=>k).filter(available).filter(k=>query?clean(names[k]+' '+categories[tabletopArt.category(k)]).includes(query):i===-2?k>=96:i===-1||tabletopArt.category(k)===i)
   $('pieceCount').textContent=matches.length+'件'
   const tray=$('deskShelf')
   tray.replaceChildren()

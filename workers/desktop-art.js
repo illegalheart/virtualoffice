@@ -16,12 +16,13 @@ const tabletopArt=(()=>{
  // Preserve the logical footprint so existing positions and stacking do not change.
  const regions=/*DESK_REGIONS*/[]
  let cache,pending
- async function load(){
-  const response=await fetch('/desktop-atlas?v=DESK_HASH')
+ async function load(retry){
+  const response=await fetch('/desktop-atlas?v=DESK_HASH',{cache:retry?'reload':'default'})
   if(!response.ok)throw Error('小物の読み込みに失敗しました。もう一度開いてください')
   const sheet=new Image()
   sheet.src=await response.text()
   await sheet.decode()
+  if(regions.some(([x,y,w,h])=>x+w>sheet.naturalWidth||y+h>sheet.naturalHeight))throw Error('小物画像の更新が必要です')
   const icons=[]
   for(const [x,y,w,h,layoutW,layoutH] of regions){
    const c=document.createElement('canvas')
@@ -33,9 +34,10 @@ const tabletopArt=(()=>{
   cache=icons
   return icons
  }
- function images(){
+ function images(retry=false){
+  if(retry)cache=null
   if(cache)return cache
-  return pending??=load().finally(()=>{pending=null})
+  return pending??=load(retry).finally(()=>{pending=null})
  }
  return {names,woods,groups,category,images}
 })()

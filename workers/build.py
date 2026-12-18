@@ -352,9 +352,14 @@ def build_assets():
     for name in ("favicon.ico", "apple-touch-icon.png"):
         with open(os.path.join(ROOT, "art", name), "rb") as f:
             icons[name] = base64.b64encode(f.read()).decode("ascii")
+    # A new catalog needs a new script URL even behind a caching proxy.
+    page = open(os.path.join(TEAM, "index.html"), encoding="utf-8").read()
+    version = hashlib.sha256(app.encode()).hexdigest()[:16]
+    assert page.count("src=app.js>") == 1
+    page = page.replace("src=app.js>", f'src="app.js?v={version}">')
     return {
         **icons,
-        "index.html": open(os.path.join(TEAM, "index.html"), encoding="utf-8").read(),
+        "index.html": page,
         "app.js": app,
         "desktop-atlas": "data:image/webp;base64," + base64.b64encode(atlas).decode("ascii"),
         "visitor.html": resource("visitor.html"),

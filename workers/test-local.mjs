@@ -656,7 +656,10 @@ for (const [path,headers] of [["/",{}],["/",{Cookie:gateCookie}],["/visit",{}]])
 const gated = (path) => worker.fetch(new Request(ORIGIN + path, { headers: { Cookie: gateCookie } }), env);
 res = await gated("/");
 eq("GET / with gate 200 html", [res.status, (await res.text()).includes("ドットオフィス")], [200, true]);
-res = await gated("/app.js");
+const entry=await (await gated("/")).text();
+const scriptPath=entry.match(/src="(app[.]js[?]v=[a-f0-9]{16})"/)?.[1];
+eq("versioned app entry",!!scriptPath,true);
+res = await gated("/"+scriptPath);
 eq("GET /app.js has setup label", (await res.text()).includes("セットアップコード"), true);
 res = await gated("/0.png");
 eq("GET /0.png from KV", [res.status, res.headers.get("content-type")], [200, "image/png"]);
