@@ -6,3 +6,9 @@ setup-code.txt
 dist/
 node_modules/
 gate-password.txt
+server/data/
+initial.json
+*.sqlite-*
+.env
+.env.*
+__pycache__/

@@ -1,62 +1,28 @@
-# ドットオフィス チーム版 — Cloudflare Workers 版
+# ドットオフィス Cloudflare Workers 版
 
-公開URL: https://virtualoffice.<your-subdomain>.workers.dev/
-デプロイ日: 2026-12-16
+通常サーバー版と画面・業務処理・認証・SQL を共有します。[通常サーバー版の説明](../server/README.md)と[運用管理](OPERATIONS.md)も参照してください。
 
 ## 構成
 
-- Worker `virtualoffice`: index.html / app.js / style.css を埋め込み配信。
-  背景画像 0.png / 1.png は KV namespace `virtualoffice-images`
-  (キー `virtualoffice-0.png` / `virtualoffice-1.png`、元PNGのまま)。
-- Durable Object `Office` 1個に全状態を集約。DBは DO 内蔵の SQLite で、
-  元の `office.sqlite` と同じテーブル・同じSQL。D1等の別DBには変えていない。
-- 元ソースは `source/team/` (Google Drive フォルダ virtualoffice/team から取得)。
-  `source/root/` は1つ前の版。pre-* フォルダはバックアップとみなし未使用。
+- workers/build.py が team/ の画面と workers/ の各機能、デスクの小物画像を結合します。
+- Durable Object の Office が SQLite、WebSocket、アラームを管理します。SQL は1文ずつ実行します。
+- 背景は workers/art/ の PNG と同じ内容を IMAGES の KV に置きます。0.png、1.png、2.png のキーには virtualoffice-、shared- で始まる画像には virtualoffice-front1-、office- で始まる画像には virtualoffice-interior- を前置します。
+- OAuth 設定は Worker のシークレットで管理します。実行時のトークンや在席同期の一時情報は再起動時に失われる場合があります。
 
-## 元 (Node.js版) との違い
+## ビルド
 
-- `office.sqlite` の中身 (テスト用アカウント2件) は移行せず新規開始。
-  最初のマスター登録はセットアップコード必須 (コードは `setup-code.txt`、
-  バンドルには SHA-256 ハッシュのみ)。マスター登録後はコードは無効。
-- パスワードハッシュ: scrypt → PBKDF2-SHA256 100,000回 (Workers の WebCrypto に
-  scrypt がないため)。新規DBなので既存パスワード互換の問題はない。
-- セッション・招待コード・OAuth state をメモリではなく SQLite に保存。
-  再起動/evict で消えない (招待は24時間・単回という仕様は維持)。
-- 在席同期トークンと seen・レート制限はメモリ保持のまま
-  (元READMEの「再起動で同期終了」と同じ性格)。定期refreshはAPIアクセス時に間引き実行。
-- OAuth設定は config.json の代わりに Worker secret:
-  `OAUTH_GOOGLE_ID` / `OAUTH_GOOGLE_SECRET`、`OAUTH_MICROSOFT_*`、
-  `OAUTH_PERSONAL_*`、`OAUTH_GMAIL_*`、`OAUTH_WORKS_*`、`OAUTH_LINE_*`。
-  gmail→google、personal→microsoft のフォールバックは元と同じ。
-  現在は未設定のため連携はすべて無効 (enabled=[])。コールバックは
-  `https://virtualoffice.<your-subdomain>.workers.dev/callback/<provider>`。
-- origin はリクエストURLから動的取得。独自ドメインを付けてもそのまま動く。
-- app.js へのパッチは3点だけ (build.py が検証付きで適用、元ファイル不変):
-  最初の登録画面にセットアップコード欄、説明文、招待コード文言。
-
-## 公開範囲
-
-全ページ・API・画像の前段に共有パスワードゲートあり (2026-12-16追加)。
-正しいパスワードを入れたブラウザだけ30日間通れる (HMAC署名クッキー)。
-パスワードは gate-password.txt に保持し、バンドルには SHA-256 ハッシュのみ。
-変更する場合は gate-password.txt を書き換えて再ビルド・再デプロイ
-(既存クッキーはすべて無効になる)。ゲート試行はIPごとに10回/分で制限。
-その内側でさらにログイン必須、新規登録は招待コード
-(最初だけセットアップコード) が必要。ログイン試行はIPごとに20回/分で制限。
-
-## 再デプロイ手順
+リポジトリ直下から既存環境向けに実行する例です。
 
 ```sh
-cd ~/workspace/virtualoffice-workers
-python3 build.py <your-account> nomig   # nomig=マイグレーション適用済み
-node --check dist/main.js && node test-local.mjs           # ローカル検証40件
-python3 ~/workspace/custom-connectors/custom.cloudflare/bin/cf.py deploy_worker \
-  <your-account> virtualoffice $PWD/dist/metadata.json $PWD/dist/main.js
+python workers/build.py <KV_NAMESPACE_ID> nomig
+node workers/test-local.mjs
 ```
 
-注意: DO SQLite の `sql.exec` は1文ずつ実行すること (複数文まとめると
-本番で error 1101 になる。2026-12-16 実測)。
-画像を差し替えたら KV へ `kv_put` し直す (反映まで少し時間がかかることがある)。
+既存環境では共有パスワードとセットアップコードのハッシュ、バインディング、OAuth シークレットを維持してください。ファイルがない場合はビルド時にゲートとセットアップ用の値が新規作成されます。そのまま既存本番へ上書きすると利用者の共有パスワードが変わります。初回の Durable Object 作成時のみ nomig を外します。dist/main.js と dist/metadata.json は Cloudflare 向けです。通常版の dist/office.mjs とは別に生成されます。
+
+## 旧版の記録
+
+以下は初回の検証記録です。現行の仕様と設定方法は上記の運用管理を優先してください。
 
 ## 検証記録 (2026-12-16)
 

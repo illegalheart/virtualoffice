@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""virtualoffice (team版) を Cloudflare Workers 用にビルドする。
+"""Cloudflare と Node.js 向けに共通アプリをビルドする。Node.js 版は build.py --node。
 
 - source/team/{index.html,app.js,style.css} を worker/main.js に埋め込む
 - app.js へ最小パッチ3点 (セットアップコード欄 / 文言) を当て、各1回だけ
@@ -345,10 +345,6 @@ def main() -> None:
     kv_id = sys.argv[1]
 
     assets = build_assets()
-    code = secret_code("setup-code.txt")
-    code_hash = hashlib.sha256(code.encode()).hexdigest()
-    gate = secret_code("gate-password.txt")
-    gate_hash = hashlib.sha256(gate.encode()).hexdigest()
 
     main_js = open(os.path.join(ROOT, "worker", "main.js"), encoding="utf-8").read()
     main_js = main_js.replace("/*SPACE_RULES*/", open(os.path.join(ROOT, "spaces.js"), encoding="utf-8").read())
@@ -358,11 +354,24 @@ def main() -> None:
     main_js = main_js.replace(
         "/*__ASSETS__*/{}",
         json.dumps(assets, ensure_ascii=False).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"),
-    ).replace("__SETUP_HASH__", code_hash).replace("__GATE_HASH__", gate_hash)
+    )
+    os.makedirs(os.path.join(ROOT, "dist"), exist_ok=True)
+    if kv_id == "--node":
+        # No deployment credentials or secrets in the portable bundle.
+        for key in ("SETUP_HASH", "GATE_HASH"):
+            main_js = main_js.replace('"__'+key+'__"', "process.env.OFFICE_"+key)
+        with open(os.path.join(ROOT, "dist", "office.mjs"), "w", encoding="utf-8") as f:
+            f.write(main_js)
+        print("Node.js bundle built: dist/office.mjs")
+        return
+    code = secret_code("setup-code.txt")
+    gate = secret_code("gate-password.txt")
+    code_hash = hashlib.sha256(code.encode()).hexdigest()
+    gate_hash = hashlib.sha256(gate.encode()).hexdigest()
+    main_js = main_js.replace("__SETUP_HASH__", code_hash).replace("__GATE_HASH__", gate_hash)
     assert code not in main_js, "setup code leaked into bundle"
     assert gate not in main_js, "gate password leaked into bundle"
 
-    os.makedirs(os.path.join(ROOT, "dist"), exist_ok=True)
     with open(os.path.join(ROOT, "dist", "main.js"), "w", encoding="utf-8") as f:
         f.write(main_js)
 

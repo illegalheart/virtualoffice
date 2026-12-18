@@ -1,0 +1,30 @@
+services:
+  office:
+    build:
+      context: .
+      target: production
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5186:5186"
+    environment:
+      - PUBLIC_ORIGIN
+      - OFFICE_GATE_PASSWORD
+      - OFFICE_SETUP_CODE
+      - OAUTH_GOOGLE_ID
+      - OAUTH_GOOGLE_SECRET
+      - OAUTH_GMAIL_ID
+      - OAUTH_GMAIL_SECRET
+      - OAUTH_MICROSOFT_ID
+      - OAUTH_MICROSOFT_SECRET
+      - OAUTH_PERSONAL_ID
+      - OAUTH_PERSONAL_SECRET
+      - OAUTH_GITHUB_ID
+      - OAUTH_GITHUB_SECRET
+      - OAUTH_LINE_ID
+      - OAUTH_LINE_SECRET
+      - OAUTH_WORKS_ID
+      - OAUTH_WORKS_SECRET
+    volumes:
+      - office-data:/data
+volumes:
+  office-data:

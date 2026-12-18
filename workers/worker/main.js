@@ -1,4 +1,4 @@
-// ドットオフィス チーム試用版 — Cloudflare Workers 移植
+// 共通の業務処理・HTTPルーター。Cloudflare と server/server.cjs の両方で使用。
 // 元: virtualoffice/team/server.cjs (Node.js + node:sqlite)
 // 移植先: Worker (静的配信 + KV画像) + Durable Object (SQLite) 1個に全状態を集約
 //
@@ -1276,9 +1276,11 @@ export class Office {
         if (request.headers.get("upgrade") !== "websocket")
           return new Response("expected websocket", { status: 426, headers });
         if (!x) return json({ error: "ログインしてください" }, 401);
+        const attachment={uid,device,exp:sess.exp,compact:url.searchParams.get("compact")==="1"};
+        if(this.ctx.upgrade)return this.ctx.upgrade(attachment);
         const pair = new WebSocketPair();
         this.ctx.acceptWebSocket(pair[1]);
-        pair[1].serializeAttachment({ uid, device, exp: sess.exp, compact:url.searchParams.get("compact")==="1" });
+        pair[1].serializeAttachment(attachment);
         this.seen.set(uid, now);
         await this.ensureAlarm();
         this.broadcast(); // 本人の初期状態 + 他の人へのオンライン通知を兼ねる
@@ -1515,7 +1517,7 @@ export class Office {
       if(op==="usage"){
         check(manager);
         this.flushDaily();
-        return json({account:await this.accountToday(),days:this.all("SELECT * FROM daily ORDER BY date DESC LIMIT 7"),storage:this.sql.databaseSize||0,online:this.ctx.getWebSockets().length});
+        return json({runtime:this.env.RUNTIME||"cloudflare",account:await this.accountToday(),days:this.all("SELECT * FROM daily ORDER BY date DESC LIMIT 7"),storage:this.sql.databaseSize||0,online:this.ctx.getWebSockets().length});
       }
       if (op === "manageAccess" || op === "accessLog") {
         check(manager,"管理者のみ操作できます");

@@ -19,7 +19,7 @@ function operations(){
  opPage('運用管理・セキュリティ','<div class=opsGrid>'+
  opBtn('🔑 社員招待コード','ticketsUI()')+opBtn('🎫 外部ゲスト','visitsUI()')+
  opBtn('💻 ログイン端末','deviceUI()')+opBtn('📜 操作履歴','eventsUI()')+
- opBtn('📊 無料枠の使用状況','usageUI()')+
+ opBtn('📊 サーバー使用状況','usageUI()')+
  (master?opBtn('🏷 部署別管理者','delegateUI()')+opBtn('📥 CSV一括登録','csvUI()')+opBtn('💾 バックアップ・復元','vaultUI()'):'')+'</div>','admin()')
 }
 async function deviceUI(ref){
@@ -34,6 +34,10 @@ async function eventsUI(){
 }
 async function usageUI(){
  const u=await api('usage')
+ if(u.runtime==='node')return opPage('サーバー使用状況',
+  '<b>Node.js ・ SQLite</b><p>接続中 '+u.online+' 件　DB容量 '+(u.storage/1048576).toFixed(2)+' MB</p>'+
+  '<small>オフィスへの API・接続開始の概算（UTC）</small>'+
+  u.days.map(d=>'<article>'+esc(d.date)+'　'+d.hits.toLocaleString()+' 件</article>').join(''))
  const summary=u.account&&!u.account.error?'<article><b>アカウント全体 ・ 本日（UTC）</b><p>'+u.account.requests.toLocaleString()+' / 100,000 件</p><progress max=100000 value="'+u.account.requests+'"></progress><small>Analytics 集計値 ・ '+opTime(u.account.at)+' 取得</small></article>':'<small>'+(u.account?'Analytics を取得できませんでした':'アカウント全体の Analytics 連携は未設定です')+'</small>'
  opPage('Cloudflare 使用状況',summary+'<b>オフィスのサーバー到達数（UTC）</b><small>Workers 無料枠はアカウント全体で1日10万リクエストです。この表示は導入後の API・接続開始などの概算です。画像や画面配信、他のアプリなどは含みません。</small>'+
  u.days.map(d=>'<article>'+esc(d.date)+'　'+d.hits.toLocaleString()+' 件 ・ '+(d.hits/1000).toFixed(2)+'% 相当<progress max=100000 value="'+d.hits+'"></progress></article>').join('')+

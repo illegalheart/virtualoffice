@@ -1,21 +1,16 @@
-# ドットオフィス (virtualoffice)
+# ドットオフィス
 
-ドット絵キャラクターで在席状況を表示するバーチャルオフィス。
-ログイン・招待制の参加・マスター/管理者権限・グループチャット・個別メッセージ・
-集中タイマー・外部サービス連携 (Google / Microsoft / LINE WORKS / LINE の在席同期、任意) を備えたチーム試用版。
+Cloudflare Workers、通常の Node.js サーバー、Windows、Docker で共通の画面と業務処理を使います。
 
-## 構成
+|環境|起動・運用|
+|---|---|
+|Cloudflare Workers|[ビルドと配信](workers/README.md) ・ [本番](https://virtualoffice.kantagames.workers.dev/)|
+|Windows / Linux / Docker|[通常版の起動とバックアップ](server/README.md)|
+|管理・認証|[運用ガイド](workers/OPERATIONS.md)|
 
-- `team/` — 元の Node.js 版。追加パッケージ不要、`start.cmd` で起動し
-  http://127.0.0.1:5197 を開く。詳細は [team/README.md](team/README.md)。
-  背景画像 `0.png` / `1.png` はこのフォルダに置く (リポジトリ未収録)。
-- `workers/` — Cloudflare Workers 移植版。Worker + Durable Object 内蔵 SQLite で、
-  元と同じテーブル・SQLのまま動作する。詳細は [workers/README.md](workers/README.md)。
-  稼働中: https://virtualoffice.kantagames.workers.dev/
+## 開発
 
-## 注意
-
-- `office.sqlite` (ユーザー・パスワードハッシュ・メッセージを含むDB)、
-  `config.json` (OAuth secret)、セットアップコードはコミットしない (.gitignore 済み)。
-- 実データでの社内運用前に、削除ルール・利用停止・復旧・監査・バックアップ・
-  権限管理を整備すること (team/README.md の「保存範囲」参照)。
+- 画面のベースは team の HTML、JS、CSS です。workers/build.py が共通の追加機能と画像を組み込みます。workers/worker/main.js が認証、アクセス制御、API、SQL、リアルタイム同期の共通実装です。
+- Cloudflare は Durable Objects と KV を使います。通常版は server/server.cjs が同じ処理に SQLite、タイマー、WebSocket、ローカルファイルを提供します。Docker と Windows はこの通常版を使います。
+- 最初の team/server.cjs は旧版の保管用です。最新の Windows 版はリポジトリ直下の start.cmd を使います。旧データを自動更新する処理はありません。
+- 両環境の確認手順は [開発ルール](AGENTS.md) にあります。リリース先ごとに DB、共有パスワード、認証アプリ設定を分離します。
