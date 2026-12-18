@@ -67,6 +67,7 @@ const providers = {
 };
 providers.personal = providers.microsoft.map((v) => v.replace("/common/", "/consumers/"));
 providers.gmail = providers.google;
+providers.github = ["https://github.com/login/oauth/authorize","https://github.com/login/oauth/access_token","https://api.github.com/user","",""];
 providers.works = ["https://auth.worksmobile.com/oauth2/v2.0/authorize", "https://auth.worksmobile.com/oauth2/v2.0/token", "https://www.worksapis.com/v1.0/users/me", "user.read", "https://www.worksapis.com/v1.0/users/me/user-profile-statuses"];
 providers.line = ["https://access.line.me/oauth2/v2.1/authorize", "https://api.line.me/oauth2/v2.1/token", "https://api.line.me/v2/profile", "", ""];
 
@@ -126,6 +127,9 @@ export class Office {
       `CREATE INDEX IF NOT EXISTS group_idx ON group_chat(g,id);`,
       `CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY,body TEXT);`,
       `CREATE TABLE IF NOT EXISTS auth(id INTEGER PRIMARY KEY,email TEXT UNIQUE,salt TEXT,hash TEXT);`,
+      `CREATE TABLE IF NOT EXISTS login_ids(id INTEGER,provider TEXT,sub TEXT,UNIQUE(provider,sub),UNIQUE(id,provider));`,
+      `CREATE TABLE IF NOT EXISTS login_policy(id INTEGER PRIMARY KEY,body TEXT);`,
+      `CREATE TABLE IF NOT EXISTS login_pending(k TEXT PRIMARY KEY,body TEXT,exp INTEGER);`,
       `CREATE TABLE IF NOT EXISTS links(id INTEGER,provider TEXT,sub TEXT,UNIQUE(provider,sub),UNIQUE(id,provider));`,
       `CREATE TABLE IF NOT EXISTS desk_notes(id INTEGER PRIMARY KEY AUTOINCREMENT,src INTEGER,dst INTEGER,body TEXT,at INTEGER);`,
       `CREATE INDEX IF NOT EXISTS notes_recipient ON desk_notes(dst,id);`,
@@ -625,6 +629,39 @@ export class Office {
     check(++r.n <= limit, "しばらく待って再試行してください");
   }
 
+  loginPolicy(){
+    return JSON.parse(this.one("SELECT body FROM login_policy WHERE id=1")?.body||'{"off":[],"domain":""}');
+  }
+  signins(){
+    const {off}=this.loginPolicy();
+    return this.enabled.filter(p=>!off.includes(p));
+  }
+  async loginSettings(b,uid,sid){
+    const target=b.target===undefined?uid:num(b.target,this.data.people.length);
+    const allowed=()=>target===uid||this.roleOf(uid)==="master"||
+      (this.roleOf(uid)==="admin"&&this.roleOf(target)==="member");
+    check(allowed());
+    const list=()=>this.all("SELECT provider FROM login_ids WHERE id=?",target).map(r=>r.provider);
+    if(b.op==="loginOptions")return {linked:list(),active:this.signins(),policy:this.roleOf(uid)==="master"?this.loginPolicy():undefined};
+    this.throttle("signin-edit:"+uid,10,60000);
+    const auth=this.one("SELECT salt,hash FROM auth WHERE id=?",uid);
+    const h=await hashPw(str(b.confirm,150),auth.salt);
+    check(timingSafeEqual(h,this.one("SELECT hash FROM auth WHERE id=?",uid)?.hash)&&allowed()&&
+      this.one("SELECT uid FROM sessions WHERE sid=? AND exp>?",sid,Date.now())?.uid===uid,"本人のパスワードを確認してください");
+    if(b.op==="loginPolicy"){
+      check(this.roleOf(uid)==="master"&&Array.isArray(b.off)&&b.off.every(p=>this.enabled.includes(p)));
+      const domain=str(b.domain,253).toLowerCase();
+      check(!domain||/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain),"ドメインを確認してください");
+      check(!domain||this.enabled.some(p=>isG(p)&&!b.off.includes(p)),"ドメイン制限にはGoogleを有効にしてください");
+      this.run("INSERT OR REPLACE INTO login_policy VALUES(1,?)",JSON.stringify({off:b.off,domain}));
+      this.record(uid,"外部ログイン設定 ・ 無効 "+b.off.join(",")+" ・ 参加制限 "+(domain||"なし"));
+    }else if(b.op==="loginDetach"){
+      check(list().includes(b.provider));
+      this.run("DELETE FROM login_ids WHERE id=? AND provider=?",target,b.provider);
+      this.record(uid,"ログイン解除 ・ #"+target+" "+b.provider);
+    }
+    return {ok:true};
+  }
   async getJSON(url, t) {
     const r = await timeoutFetch(url, { headers: { Authorization: "Bearer " + t } }, 9000);
     if (!r.ok) fail("連携先の権限を確認してください");
@@ -701,6 +738,7 @@ export class Office {
     this.run("DELETE FROM sessions WHERE exp<?", now);
     this.run("DELETE FROM invites WHERE exp<?", now);
     this.run("DELETE FROM oauth_states WHERE exp<?", now);
+    this.run("DELETE FROM login_pending WHERE exp<?",now);
     for (const m of [this.rates, this.sources, this.chatTokens])
       for (const [k, v] of m) if (v.exp < now) m.delete(k);
     // 在席同期の定期refresh (元は60秒interval。ここではアクセス時に間引いて実行)
@@ -1211,11 +1249,16 @@ export class Office {
     const sess = sid ? this.one("SELECT uid,exp FROM sessions WHERE sid=?", sid) : null;
     const uid = sess && !this.data.people[sess.uid]?.suspended && sess.exp > now ? sess.uid : null;
     const x = uid === null ? undefined : this.data.people[uid];
+    const pending=()=>JSON.parse(this.one("SELECT body FROM login_pending WHERE k=? AND exp>?",cookies.dotJoin||"",Date.now())?.body||"null");
     const agent=request.headers.get("user-agent");
     const device=x?this.device(sid,agent):null;
     const login = (id) => {
       check(!this.data.people[id]?.suspended && !this.data.people[id]?.deleted,"ログインできません。管理者にお問い合わせください");
       const k = token();
+      if(cookies.dotJoin){
+        this.run("DELETE FROM login_pending WHERE k=?",cookies.dotJoin);
+        headers.append("Set-Cookie",cookie("dotJoin","",0));
+      }
       if (sid) this.run("DELETE FROM sessions WHERE sid=?", sid);
       this.run("INSERT INTO sessions VALUES(?,?,?)", k, id, Date.now() + 86400000);
       this.device(k,agent);
@@ -1244,11 +1287,13 @@ export class Office {
       if (path.startsWith("/callback/")) {
         const state = url.searchParams.get("state");
         const row = state ? this.one("SELECT body,exp FROM oauth_states WHERE state=?", state) : null;
-        if (state) this.run("DELETE FROM oauth_states WHERE state=?", state);
+        if (state && cookies.dotFlow===state) this.run("DELETE FROM oauth_states WHERE state=?", state);
         const a = row && row.exp > now ? JSON.parse(row.body) : null;
         check(a && cookies.dotFlow === state && path === "/callback/" + a.p && a.uid === uid, "認証期限切れ");
         const p = a.p, [, endpoint, info] = providers[p];
+        check(a.origin===origin && this.enabled.includes(p) && url.searchParams.get("code"),"認証を中止しました。もう一度お試しください");
         const r = await timeoutFetch(endpoint, {
+          headers:{Accept:"application/json"},
           method: "POST",
           body: new URLSearchParams({
             client_id: this.cfg[p].id, client_secret: this.cfg[p].secret,
@@ -1257,10 +1302,44 @@ export class Office {
           }),
         }, 12000);
         check(r.ok, "認証できませんでした");
-        const t = await r.json(), user = await this.getJSON(info, t.access_token);
+        const t = await r.json();
+        check(typeof t.access_token==="string"&&t.access_token,"認証できませんでした");
+        let user;
+        if(p==="github"){
+          const result=await timeoutFetch(info,{headers:{Authorization:"Bearer "+t.access_token,"User-Agent":"DotOffice",Accept:"application/vnd.github+json"}});
+          check(result.ok,"GitHubの本人情報を取得できませんでした");
+          user=await result.json();
+          check(Number.isSafeInteger(user.id)&&user.id>0);
+          user.sub=String(user.id);
+        }else user=await this.getJSON(info,t.access_token);
         if (a.write) check(t.scope?.split(" ").includes(availabilityWrite), "在席の書き込みが許可されませんでした");
         user.sub = user.sub || user.userId;
         check(typeof user.sub === "string" && user.sub.length);
+        if(a.signin){
+          const sessionHash=x?await digest(sid):null;
+          check(this.signins().includes(p)&&row.exp>Date.now(),"このログイン方法は利用できません");
+          const existing=this.one("SELECT id FROM login_ids WHERE provider=? AND sub=?",p,user.sub);
+          if(x){
+            check(a.session===sessionHash&&this.one("SELECT uid FROM sessions WHERE sid=? AND exp>?",sid,Date.now())?.uid===uid&&!x.suspended&&!x.deleted);
+            check(!existing&&!this.one("SELECT id FROM login_ids WHERE id=? AND provider=?",uid,p),"登録済みです。変更するには先に解除してください");
+            this.run("INSERT INTO login_ids VALUES(?,?,?)",uid,p,user.sub);
+            this.record(uid,"ログイン追加 ・ "+p);
+            return redirect("/?signin=linked");
+          }
+          if(!existing){
+            check(this.data.people.length&&!a.admin,"先に社員ログインから登録してください");
+            const k=token(),email=String(user.email||"").slice(0,160);
+            const hint={p,sub:user.sub,email,name:String(user.name||user.displayName||user.login||"").slice(0,120),
+              verified:isG(p)&&user.email_verified===true};
+            this.run("INSERT INTO login_pending VALUES(?,?,?)",k,JSON.stringify(hint),Date.now()+600000);
+            headers.append("Set-Cookie",cookie("dotJoin",k,600));
+            return redirect("/?signin=join");
+          }
+          login(existing.id);
+          this.broadcast();
+          return redirect(a.admin?"/?admin=1":"/");
+        }
+        check(x,"ログインし直してください");
         let id = this.one("SELECT id FROM links WHERE provider=? AND sub=?", p, user.sub)?.id;
         if (x) {
           check(this.one("SELECT uid FROM sessions WHERE sid=?",sid)?.uid===uid);
@@ -1316,29 +1395,42 @@ export class Office {
       if (x && (x.deleted || x.suspended || this.one("SELECT uid FROM sessions WHERE sid=?",sid)?.uid!==uid))
         return json({error:"ログインし直してください"},401);
 
-      if (op === "init")
-        return json({ first: !data.people.length, local: false, enabled: this.enabled, uid, role: this.roleOf(uid) });
+      if (op === "init"){
+        const j=!x&&pending();
+        return json({first:!data.people.length,local:false,enabled:this.enabled,signin:this.signins(),uid,role:this.roleOf(uid),
+          join:j?{provider:j.p,name:j.name,email:j.email}:null});
+      }
+      if(["loginOptions","loginDetach","loginPolicy"].includes(op)){
+        check(x);
+        return json(await this.loginSettings(b,uid,sid));
+      }
 
       if (op === "resetPassword") return json(await this.resetPassword(b,request.headers.get("cf-connecting-ip")||"unknown"));
       if (op === "oauth") {
         const p = b.provider;
         check(this.enabled.includes(p));
+        const signin=!x||b.signin===true;
+        this.throttle("oauth:"+(request.headers.get("cf-connecting-ip")||"unknown"),60,60000);
+        if(signin){
+          check(this.signins().includes(p)&&!b.sync&&!b.dm&&!b.write,"このログイン方法は利用できません");
+          if(x)await this.loginSettings({...b,op:"confirmLogin",target:uid},uid,sid);
+        }else check(p!=="github");
         const state = token(), verifier = token();
         const sync = !!(x && b.sync && p !== "personal" && providers[p][4]);
         const dm = !!(x && b.dm && isG(p));
         const write = b.write === true;
         check(!write || (sync && p === "google" && !dm), "本人設定から連携してください");
         this.run("INSERT INTO oauth_states VALUES(?,?,?)", state,
-          JSON.stringify({ uid, p, verifier, sync, dm, write }), now + 300000);
+          JSON.stringify({ uid,p,verifier,sync,dm,write,origin,signin,admin:b.admin===true,session:x?await digest(sid):null }), now + 300000);
         headers.append("Set-Cookie", cookie("dotFlow", state, 300));
         return json({ url: providers[p][0] + "?" + new URLSearchParams({
           client_id: this.cfg[p].id, redirect_uri: origin + "/callback/" + p,
           response_type: "code",
-          scope: p === "works" ? "user.read" : p === "line" ? "profile"
+          scope: p==="github"?"read:user":p === "works" ? "user.read" : p === "line" ? "profile"
             : "openid profile email" + (sync ? " " + (write ? availabilityWrite : providers[p][3]) : "") + (dm ? " " + googleChatScope : ""),
           state,
           ...(p === "works" ? {} : { code_challenge: await digest(verifier), code_challenge_method: "S256" }),
-          ...(["line", "works"].includes(p) ? {} : { prompt: "select_account" }),
+          ...(["line", "works","github"].includes(p) ? {} : { prompt: "select_account" }),
         }) });
       }
 
@@ -1370,11 +1462,19 @@ export class Office {
           }
           check(!this.one("SELECT id FROM auth WHERE email=?", email),
             "氏名、メールの形式・重複、パスワード（10文字以上）を確認してください");
+          const j=b.join===true?pending():null;
+          if(b.join===true){
+            check(!x&&invite&&j&&this.signins().includes(j.p),"認証期限切れです。もう一度外部認証してください");
+            check(!this.one("SELECT id FROM login_ids WHERE provider=? AND sub=?",j.p,j.sub),"登録済みのアカウントです");
+          }
+          const {domain}=this.loginPolicy();
+          if(domain&&id>0)check(j?.verified&&j.email.toLowerCase()===email&&email.endsWith("@"+domain),"会社のGoogleアカウントで認証し、そのメールアドレスで参加してください");
           const g = invite?.g || 0;
           let seat = 0;
           while (data.people.some((y) => y.g === g && y.seat === seat)) seat++;
           check(seat < this.capacity(g), "満席です");
           this.run("INSERT INTO auth VALUES(?,?,?,?)", id, email, salt, hash);
+          if(j)this.run("INSERT INTO login_ids VALUES(?,?,?)",id,j.p,j.sub);
           data.people.push({ id, g, seat, name, hair: id % 3, tint: id % 6, shirt: id % 6, glasses: false, mode: -1, place: "未設定", pref: "通常", note: "", fav: [] });
           data.rev=(data.rev||0)+1;
           this.persist();
@@ -1453,6 +1553,7 @@ export class Office {
         this.run("DELETE FROM auth WHERE id=?", target);
         this.run("DELETE FROM office_roles WHERE uid=?", target);
         this.run("DELETE FROM links WHERE id=?", target);
+        this.run("DELETE FROM login_ids WHERE id=?",target);
         // 過去メッセージの参照を壊さないため、プロフィールは匿名の跡だけ残して席を空ける
         Object.assign(data.people[target], {
           deleted: true, name: "（削除済み）", nick: "", note: "", contacts: {},
@@ -1654,6 +1755,11 @@ export class Office {
       if (op !== "state") this.broadcast(audience);
       return json(this.stateFor(uid));
     } catch (e) {
+      if(path.startsWith("/callback/")){
+        const message=/^[ぁ-龥]/.test(e.message||"")?e.message:"認証できませんでした。再度お試しください";
+        headers.set("Content-Type","text/html; charset=utf-8");
+        return new Response('<!doctype html><meta name=viewport content="width=device-width"><title>認証エラー</title><p>'+message.replace(/[<>&]/g,"")+'</p><a href="/">ログイン画面へ戻る</a>',{status:400,headers});
+      }
       return json({ error: /^[ぁ-龥]/.test(e.message || "") ? e.message : "処理できませんでした。設定と入力を確認してください" }, 400);
     }
   }

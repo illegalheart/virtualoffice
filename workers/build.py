@@ -316,6 +316,20 @@ def build_assets():
     app=resource("operations.js")+"\n"+app
     app=resource("collaboration.js")+"\n"+app
     app=resource("notifications.js")+"\n"+app
+    # External login is separate from presence and chat.
+    app=app[:app.index("function providerButtons()")]+app[app.index("function openConnections()"):]
+    for old,new in [
+        ("+(!reg?providerButtons():'')+","+",),
+        (" $('auth').onsubmit=", " mountSignins(reg)\n $('auth').onsubmit="),
+        ("code:$('code')?.value});location.reload()", "code:$('code')?.value,join:!!(reg&&config.join)});location.replace(adminPage?'/?admin=1':'/')"),
+        ("if(uid===null)return gate(config.first)","if(uid===null)return gate(config.first||(!adminPage&&!!config.join&&location.search==='?signin=join'))"),
+        ("modal('自分の設定',roleBadge(x)+","modal('自分の設定',roleBadge(x)+opBtn('ログイン方法','signinPanel()')+"),
+        ("modal('オフィス管理',","modal('オフィス管理',opBtn('外部ログイン管理','signinPanel(true)')+"),
+        ("await update();document.body.classList.remove('locked');","await update();document.body.classList.remove('locked');if(location.search==='?signin=linked'){history.replaceState(null,'','/');toast('ログイン方法を追加しました')}"),
+    ]:
+        assert app.count(old)==1, old
+        app=app.replace(old,new)
+    app=resource("signin.js")+"\n"+app
     return {
         "index.html": open(os.path.join(TEAM, "index.html"), encoding="utf-8").read(),
         "app.js": app,

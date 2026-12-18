@@ -841,5 +841,69 @@ eq("forged gate cookie 401", res.status, 401);
 }
 
 
+// Login identities are separate from chat. Real redirects, mocked provider responses.
+{
+ const env={},prev=globalThis.fetch;
+ const providers=["google","microsoft","github","line"];
+ for(const p of providers){
+   env["OAUTH_"+p.toUpperCase()+"_ID"]="test";
+   env["OAUTH_"+p.toUpperCase()+"_SECRET"]="secret";
+ }
+ const lab=makeOffice(env).office;
+ const call=async(op,b={},Cookie="")=>lab.fetch(new Request(ORIGIN+"/api",{
+   method:"POST",headers:{Origin:ORIGIN,Cookie,"Content-Type":"application/json"},body:JSON.stringify({op,...b})}));
+ const getCookie=(r,n)=>r.headers.getSetCookie().find(c=>c.startsWith(n+"="))?.split(";")[0];
+ const confirm="password1234",email="owner@example.com";
+ const master=getCookie(await call("register",{code:setupCode,name:"Owner",email,password:confirm}),"dotSession");
+ let subject="main";
+ globalThis.fetch=async(u,opts)=>opts.method==="POST"?Response.json({access_token:"mock"}):
+   Response.json(u.includes("github")?{id:123}:u.includes("line.me")?{userId:subject}:{sub:subject,email,email_verified:true});
+ async function start(provider,cookie="",pw=confirm){
+   const r=await call("oauth",{provider,signin:true,confirm:pw},cookie);
+   if(!r.ok)return r.status;
+   const q=new URL((await r.json()).url).searchParams;
+   eq(provider+" PKCE",q.get("code_challenge_method"),"S256");
+   const url=q.get("redirect_uri")+"?code=test&state="+q.get("state");
+   return (session=cookie)=>lab.fetch(new Request(url,{headers:{Cookie:[session,getCookie(r,"dotFlow")].filter(Boolean).join("; ")}}));
+ }
+ try{
+   eq("binding requires password",await start("google",master,"incorrect"),400);
+   for(const p of providers){
+     const link=await start(p,master);
+     eq(p+" attach",(await link()).status,303);
+     eq(p+" replay refused",(await link()).status,400);
+     const login=await start(p);
+     const session=getCookie(await login(),"dotSession");
+     eq(p+" returning user",(await (await call("init",{},session)).json()).uid,0);
+   }
+   eq("login grants no chat",(await (await call("state",{},master)).json()).links,[]);
+   const swapped=await start("google",master);
+   eq("cannot link after logout",(await swapped("")).status,400);
+   subject="different";
+   const first=await (await start("google"))();
+   eq("same email cannot sign in",getCookie(first,"dotSession"),undefined);
+   const pending=getCookie(first,"dotJoin");
+   const invite=(await (await call("invite",{g:0},master)).json()).code;
+   const registration={join:true,email:"new@example.com",password:confirm,name:"New"};
+   eq("SSO requires invitation",(await call("register",registration,pending)).status,400);
+   const policy=(domain,off=[])=>call("loginPolicy",{domain,off,confirm},master);
+   eq("domain enabled",(await policy("example.com")).status,200);
+   registration.code=invite;
+   eq("email substitution rejected",(await call("register",registration,pending)).status,400);
+   eq("password signup cannot bypass domain",(await call("register",{...registration,join:false})).status,400);
+   await policy("");
+   const member=getCookie(await call("register",registration,pending),"dotSession");
+   eq("SSO invite creates member",(await (await call("init",{},member)).json()).role,"member");
+   eq("member cannot disable SSO",(await call("loginPolicy",{off:["github"],domain:"",confirm},member)).status,400);
+   eq("member cannot detach master",(await call("loginDetach",{provider:"google",target:0,confirm},member)).status,400);
+   eq("owner can revoke",(await call("loginDetach",{provider:"google",target:1,confirm},master)).status,200);
+   eq("revoked user has no SSO",(await (await call("loginOptions",{},member)).json()).linked,[]);
+   const flow=await start("github");
+   await policy("",["github"]);
+   eq("disabled during redirect",(await flow()).status,400);
+   eq("disabled on server",await start("github"),400);
+ }finally{globalThis.fetch=prev}
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
