@@ -6,14 +6,6 @@ dialog:has(#fortunePanel){width:780px}
 #fortunePanel [aria-pressed=true],#inkRoom [aria-pressed=true]{color:white;background:#183767;border-color:#183767}
 .fortuneHead{justify-content:space-between}
 #fortuneBody iframe{display:block;width:100%;border:none;border-radius:14px;height:clamp(270px,57dvh,680px);background:#0f1e36}
-#starResult{border-radius:14px;background:radial-gradient(ellipse at top right,#334688,#112246 70%);color:#fff;padding:18px 22px;border:2px solid #e3b854}
-#starResult strong,#starResult small{color:#ffdf88}
-#starResult strong{font-size:19px}
-#starResult p{margin:9px 0;line-height:1.6}
-.starList{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
-.starList button{text-align:left}
-.starList b{float:right}
-.starList [aria-pressed=true] small{color:#fff}
 #inkStatus{margin-left:auto;color:#006956}
 #inkForm textarea{flex:1;min-width:170px;font-size:16px}
 .inkScroll{overflow:auto;border:1px solid #c2d2e7;border-radius:12px;margin:8px 0}
@@ -23,7 +15,6 @@ dialog:has(#fortunePanel){width:780px}
 #inkRoom .inkScroll{overscroll-behavior:contain;max-height:53dvh}
 #inkRoom #ink{max-width:none;height:auto}
 @media(max-width:660px){
- .starList{grid-template-columns:repeat(2,minmax(0,1fr))}
  #fortunePanel button,#inkRoom button,#deckStyle,#inkColor{padding:7px;font-size:13px}
  dialog:has(#inkRoom),dialog:has(#fortunePanel){padding:10px;max-width:98vw}
  .inkScroll{max-height:50dvh}

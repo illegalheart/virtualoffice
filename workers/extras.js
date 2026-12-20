@@ -1,13 +1,4 @@
 // Only the summary crosses the sandbox boundary. The optional question stays in the frame.
-const signs='♈ おひつじ座,♉ おうし座,♊ ふたご座,♋ かに座,♌ しし座,♍ おとめ座,♎ てんびん座,♏ さそり座,♐ いて座,♑ やぎ座,♒ みずがめ座,♓ うお座'.split(',')
-function starsOf(day,zodiac){
- return signs.map((name,i)=>{
-  let h=12345
-  for(const c of i+'-'+day)h=Math.imul(h^c.charCodeAt(0),16777619)
-  const rand=n=>{h=Math.imul(h^(h>>>16),0x45d9f3b);return (h>>>0)%n}
-  return {i,name,score:60+rand(41),tips:zodiac.map(a=>a[rand(a.length)])}
- }).sort((a,b)=>b.score-a.score||a.i-b.i)
-}
 function offerShare(button,result){
  button.disabled=false
  button.onclick=()=>{
@@ -24,10 +15,10 @@ function offerShare(button,result){
   document.body.append(dialog);dialog.showModal()
  }
 }
-async function fortuneUI(mode='stars'){
+async function fortuneUI(mode='spread'){
  const theme=$('deckStyle')?.value||'tarot'
  const res=await api('fortune',{mode,theme})
- modal('✦　占い',`<section id=fortunePanel><nav>${Object.entries({stars:'星座占い',daily:'今日の1枚',spread:'本格タロット',archive:'履歴'}).map(([k,v])=>'<button data-mode="'+k+'" aria-pressed="'+(mode===k)+'">'+v+'</button>').join('')}</nav>
+ modal('✦　タロット占い',`<section id=fortunePanel><nav>${Object.entries({spread:'カードを引く',archive:'履歴'}).map(([k,v])=>'<button data-mode="'+k+'" aria-pressed="'+(mode===k)+'">'+v+'</button>').join('')}</nav>
  <div class=fortuneHead><small>${esc(res.day)}　日本時間 朝5時更新</small>
  <select id=deckStyle aria-label="カードの絵柄" ${res.html?'':'hidden'}><option value=tarot>伝統タロット</option><option value=classic>クラシック</option><option value=business>ビジネス</option></select></div>
  <div id=fortuneBody></div><div class=fortuneHead><small id=privacy>自分だけに表示</small><button id=offerShare disabled>グループに共有</button></div></section>`)
@@ -39,20 +30,6 @@ async function fortuneUI(mode='stars'){
   share.hidden=true
   body.innerHTML='<p>自分だけのタロット履歴（最新20件）</p>'+opEntries(res.history,r=>'<article class=chatBody><small>'+esc(r.day)+'</small><br>'+esc(r.result)+'</article>')+'<button id=forgetReadings>履歴を消す</button>'
   $('forgetReadings').onclick=()=>opRun(async()=>{if(confirm('自分のタロット履歴を消しますか？')){await api('fortune',{clear:true});await fortuneUI(mode)}})
- }else if(mode==='stars'){
-  const list=starsOf(res.day,res.zodiac)
-  body.innerHTML='<small>星座を選ぶと、次回もその星座を表示します。</small><section id=starResult></section><h3>今日の星座ランキング</h3><div class=starList>'+list.map((s,j)=>'<button data-star="'+s.i+'"><small>'+(j+1)+'位</small> '+s.name+' <b>'+s.score+'</b></button>').join('')+'</div>'
-  const show=i=>{
-   const item=list.find(s=>s.i===i),[work,people,act,lucky,color]=item.tips
-   const title=item.name+'　'+(list.indexOf(item)+1)+'位　'+item.score+'点'
-   $('starResult').innerHTML='<strong>'+title+'</strong><p>仕事運　'+esc(work)+'</p><p>対人運　'+esc(people)+'</p><p>今日の一歩　'+esc(act)+'</p><small>ラッキーアイテム　'+esc(lucky)+'　／　'+esc(color)+'</small>'
-   root.querySelectorAll('[data-star]').forEach(btn=>btn.setAttribute('aria-pressed',+btn.dataset.star===i))
-   offerShare(share,'✦ '+res.day+'　'+title+'\n'+act+'\nラッキーアイテム　'+lucky+' ／ '+color)
-  }
-  show(res.sign)
-  root.querySelectorAll('[data-star]').forEach(btn=>btn.onclick=()=>opRun(async()=>{
-   show(+btn.dataset.star);await api('fortune',{sign:+btn.dataset.star})
-  }))
  }else{
   const frame=document.createElement('iframe')
   frame.title='タロット占い';frame.setAttribute('sandbox','allow-scripts')

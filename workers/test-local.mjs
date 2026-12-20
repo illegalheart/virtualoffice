@@ -740,8 +740,9 @@ eq("forged gate cookie 401", res.status, 401);
  session=root;
  await call("profile",{value:{...lab.data.people[0],spot:"m0",mode:2}});
  eq("private history isolation",(await call("fortune",{})).history.length,0);
- eq("remember sign",(await call("fortune",{sign:5})).sign,5);
- const daily=await call("fortune",{mode:"daily",theme:"tarot"});
+ eq("tarot history only",Object.keys(await call("fortune",{mode:"archive"})).sort().join(","),"day,history");
+ eq("standalone daily retired",await call("fortune",{mode:"daily",theme:"tarot"}),400);
+ const daily=await call("fortune",{mode:"spread",theme:"tarot"});
  for(const theme of ["tarot","classic","business"]){
   const deck=await call("fortune",{mode:"spread",theme});
   eq("stable daily "+theme,deck.card,daily.card);

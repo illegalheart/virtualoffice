@@ -359,8 +359,7 @@ def build_assets():
     page = page.replace("src=app.js>", f'src="app.js?v={version}">')
     return {
         **icons,
-        "zodiac":json.loads(resource("fortune/zodiac.json")),
-        "tarotTemplates":{k:resource("fortune/"+k+".html") for k in ("daily","spread")},
+        "tarotTemplate":resource("fortune/spread.html"),
         "tarotArt":{k:["data:image/png;base64,"+base64.b64encode(open(os.path.join(ROOT,"fortune",k,str(i)+".png"),"rb").read()).decode("ascii") for i in range(23)] for k in ("tarot","business","classic")},
         "index.html": page,
         "app.js": app,

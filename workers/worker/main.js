@@ -186,7 +186,7 @@ export class Office {
       "tickets(id INTEGER PRIMARY KEY,code TEXT UNIQUE,issuer INTEGER,g INTEGER,exp INTEGER,issued INTEGER,uses INTEGER,quota INTEGER)",
       "ink_epoch(room TEXT PRIMARY KEY, token TEXT)",
       "drawing(room TEXT,k TEXT,body TEXT,revision INTEGER,author INTEGER,PRIMARY KEY(room,k))",
-      "fortunes(uid INTEGER PRIMARY KEY,sign INTEGER,history TEXT)",
+      "fortunes(uid INTEGER PRIMARY KEY,history TEXT)",
       "boards(room TEXT PRIMARY KEY,body TEXT,version INTEGER,author INTEGER,at INTEGER)",
       "minutes(id INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT,body TEXT,author INTEGER,at INTEGER)",
       "visits(id INTEGER PRIMARY KEY AUTOINCREMENT,issuer INTEGER,room TEXT,label TEXT,exp INTEGER,pass TEXT UNIQUE,client TEXT UNIQUE,revoked INTEGER)",
@@ -351,25 +351,25 @@ export class Office {
     const day=new Date(Date.now()+14400000).toISOString().slice(0,10);
     let h=2166136261;
     for(const c of day+"-"+uid)h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;
-    if(b.mode==="daily"||b.mode==="spread"){
+    check(!b.mode||b.mode==="archive"||b.mode==="spread","画面を再読み込みしてください");
+    if(b.mode==="spread"){
       check(["tarot","classic","business"].includes(b.theme));
       this.throttle("deck"+uid,30,60000);
-      return {day,card:h%22,reverse:!!((h>>>12)&1),html:ASSETS.tarotTemplates[b.mode],images:ASSETS.tarotArt[b.theme]};
+      return {day,card:h%22,reverse:!!((h>>>12)&1),html:ASSETS.tarotTemplate,images:ASSETS.tarotArt[b.theme]};
     }
     const row=this.one("SELECT * FROM fortunes WHERE uid=?",uid);
-    let sign=row?.sign??0,history=JSON.parse(row?.history||"[]");
-    if(b.sign!==undefined||b.result!==undefined||b.clear===true){
+    let history=JSON.parse(row?.history||"[]");
+    if(b.result!==undefined||b.clear===true){
       this.throttle("reading"+uid,60,60000);
-      if(b.sign!==undefined)sign=num(b.sign,12);
       if(b.clear===true)history=[];
       if(b.result!==undefined){
         const result=str(b.result,500);
         check(result&&b.day===day,"日付が変わりました。占いを開き直してください");
         history=[{day,result},...history.filter(item=>item.day!==day||item.result!==result)].slice(0,20);
       }
-      this.run("INSERT OR REPLACE INTO fortunes VALUES(?,?,?)",uid,sign,JSON.stringify(history));
+      this.run("INSERT OR REPLACE INTO fortunes(uid,history) VALUES(?,?)",uid,JSON.stringify(history));
     }
-    return {day,sign,history,zodiac:ASSETS.zodiac};
+    return {day,history};
   }
   cleanInk(body){
     check(body && typeof body==="object");
