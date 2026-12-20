@@ -28,3 +28,10 @@
 .chatEdit [role=alert]{color:#a12c35}
 .chatEdit [role=alert]:empty{display:none}
 .chatEdit .row{justify-content:flex-end}
+
+#soundPanel{display:grid;gap:14px}
+#soundPanel label{display:flex;align-items:center;gap:8px;margin:0}
+#soundPanel input[type=range]{flex:1;min-width:80px;accent-color:#4146bb}
+#soundPanel input[type=checkbox]{width:18px;height:18px;accent-color:#4146bb}
+#soundPanel .row{padding-top:8px;border-top:1px solid #e3ebf9}
+#soundPanel small{line-height:1.65}

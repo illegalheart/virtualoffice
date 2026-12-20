@@ -329,7 +329,7 @@ def build_assets():
     ]:
         assert app.count(old)==1, old
         app=app.replace(old,new)
-    app=app.replace("modal('自分の設定',roleBadge(x)+", "modal('自分の設定',roleBadge(x)+opBtn('メール通知','mailPanel()')+")
+    app=app.replace("modal('自分の設定',roleBadge(x)+", "modal('自分の設定',roleBadge(x)+opBtn('🔔 通知音','soundPanel()')+opBtn('メール通知','mailPanel()')+")
     # Personal labels are for communication views only. Preserve legal names in admin forms.
     for old,new in [
         ("function display(x){return x.nick||","function display(x){return myLabel(x)||x.nick||"),

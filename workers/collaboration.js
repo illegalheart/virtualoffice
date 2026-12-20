@@ -111,8 +111,11 @@ function refreshCollab(){
  count($('pinsBtn'),'📌 付箋',pins.filter(p=>!p.seen).length)
  if(previousCollab?.uid===uid){
   const next=incoming.find(o=>!previousCollab.offers.has(o.id))
+  if(next)ringOffice('invite',next.id)
+  const pin=pins.find(p=>!previousCollab.pins.has(p.id))
+  if(!next&&pin)ringOffice('note',pin.id)
   if(next)toast(next.request?'入室申請が届きました':'お誘いが届きました',openOffers,'確認')
-  else if(pins.some(p=>!previousCollab.pins.has(p.id)))toast('デスクに付箋が届きました',openPins,'読む')
+  else if(pin)toast('デスクに付箋が届きました',openPins,'読む')
  }
  previousCollab={uid,offers:new Set(incoming.map(o=>o.id)),pins:new Set(pins.map(p=>p.id))}
  clearTimeout(offerTimer)

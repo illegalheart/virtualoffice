@@ -72,6 +72,7 @@ function unreadMessages(){
 }
 function refreshUnread(){
  const {direct,group}=unreadMessages()
+ checkChimes(direct,group)
  const count=direct.length+group.length,bell=$('unreadBell')
  $('inbox').textContent='受信箱'+(direct.length?' ●':'')
  if(box.open&&$('mailList'))renderMail()
@@ -208,4 +209,105 @@ function editMsg(kind,id){
  document.body.append(dialog)
  dialog.showModal()
  field.setSelectionRange(field.value.length,field.value.length)
+}
+
+// Browser-local settings. Audio is unlocked only by a user gesture.
+const officeTones={
+ poke:['肩ポン',[587,880,0,587,880]],
+ direct:['個別チャット・伝言',[659,988]],
+ group:['グループチャット',[523,659]],
+ wave:['手を振る',[784,988,1175]],
+ invite:['お誘い・入室申請',[784,587,784]],
+ note:['付箋',[880,659]]
+}
+let chimeContext,chimeCursor,chimeLast=-Infinity
+function chimeKey(){return 'dot:tones:'+uid}
+function chimePrefs(){
+ try{return JSON.parse(localStorage.getItem(chimeKey()))||{}}catch{return {}}
+}
+function unlockChimes(){
+ try{
+  const Audio=window.AudioContext||window.webkitAudioContext
+  if(!Audio)return
+  chimeContext??=new Audio()
+  if(chimeContext.state!=='running')chimeContext.resume().catch(()=>{})
+ }catch{}
+}
+function armChimes(){
+ if(typeof uid==='number'&&uid>=0&&chimePrefs().enabled!==false&&chimeContext?.state!=='running')unlockChimes()
+}
+for(const event of ['click','keydown','touchend'])document.addEventListener(event,armChimes,true)
+function playChime(kind,volume){
+ const ctx=chimeContext
+ if(!ctx||ctx.state!=='running'||!volume)return false
+ officeTones[kind][1].forEach((hz,i)=>{
+  if(!hz)return
+  const start=ctx.currentTime+0.01+i*0.145
+  const osc=ctx.createOscillator(),amp=ctx.createGain()
+  osc.frequency.value=hz
+  amp.gain.setValueAtTime(0,start)
+  amp.gain.linearRampToValueAtTime(0.0025*volume,start+0.012)
+  amp.gain.exponentialRampToValueAtTime(0.0001,start+0.34)
+  osc.connect(amp).connect(ctx.destination)
+  osc.start(start);osc.stop(start+0.35)
+ })
+ return true
+}
+function soundPanel(){
+ const prefs=chimePrefs()
+ modal('通知音',`<section id="soundPanel">
+ <label><input type=checkbox id=tonesEnabled> 通知音を鳴らす</label>
+ <label>音量 <output id=toneValue></output><input id=toneVolume type=range min=1 max=100 aria-label="通知音量"></label>
+ ${Object.entries(officeTones).map(([key,[label]])=>'<div class=row><label><input type=checkbox data-tone="'+key+'"> '+label+'</label><button data-listen="'+key+'" aria-label="'+label+'を試聴">試聴</button></div>').join('')}
+ <small id=toneInfo role=status>このブラウザで自分だけに自動保存。集中中は通知音を停止します。試聴はオフでも鳴ります。</small>
+ <button class=wide onclick="settings()">自分の設定に戻る</button></section>`)
+ const panel=$('soundPanel'),vol=$('toneVolume'),enabled=$('tonesEnabled')
+ enabled.checked=prefs.enabled!==false
+ vol.value=prefs.volume??30
+ const checks=panel.querySelectorAll('[data-tone]')
+ checks.forEach(c=>c.checked=prefs[c.dataset.tone]!==false)
+ function show(){
+  $('toneValue').textContent=vol.value+'%'
+  checks.forEach(c=>c.disabled=!enabled.checked)
+ }
+ show()
+ panel.oninput=()=>{
+  show()
+  const next={enabled:enabled.checked,volume:+vol.value}
+  checks.forEach(c=>next[c.dataset.tone]=c.checked)
+  try{localStorage.setItem(chimeKey(),JSON.stringify(next))}catch{$('toneInfo').textContent='設定を保存できませんでした'}
+  if(enabled.checked)unlockChimes()
+ }
+ panel.querySelectorAll('[data-listen]').forEach(b=>b.onclick=()=>{
+  unlockChimes()
+  setTimeout(()=>{if(panel.isConnected&&!playChime(b.dataset.listen,+vol.value))$('toneInfo').textContent='ブラウザの音声再生設定を確認してください。'},80)
+ })
+}
+function ringOffice(kind,id){
+ if(focused(me())||chimeContext?.state!=='running')return
+ const prefs=chimePrefs(),now=performance.now()
+ if(prefs.enabled===false||prefs[kind]===false||now-chimeLast<1000&&kind!=='poke')return
+ const key=chimeKey()+':last:'+kind
+ const play=()=>{
+  try{
+   if(localStorage.getItem(key)===String(id))return
+   localStorage.setItem(key,String(id))
+  }catch{}
+  if(playChime(kind,prefs.volume??30))chimeLast=now
+ }
+ if(navigator.locks)navigator.locks.request(key,play).catch(()=>{})
+ else play()
+}
+function checkChimes(direct,group){
+ const before=chimeCursor
+ const cursor=chimeCursor={uid,g:me().g,dm:Math.max(0,...data.messages.map(m=>m.id)),post:Math.max(0,...groupItems().map(m=>m.id))}
+ if(before?.uid!==uid)return
+ cursor.dm=Math.max(cursor.dm,before.dm)
+ if(before.g===cursor.g)cursor.post=Math.max(cursor.post,before.post)
+ const fresh=m=>m.src!==uid&&!m.deleted&&Date.now()-m.t<60000
+ const messages=direct.filter(m=>m.id>before.dm&&fresh(m)&&!(box.open&&$('thread')&&chatId===m.src&&!document.hidden))
+ const dm=messages.findLast(m=>m.kind==='poke')||messages.at(-1)
+ const post=before.g===cursor.g&&group.findLast(m=>m.id>before.post&&fresh(m))
+ if(dm)ringOffice(['wave','poke'].includes(dm.kind)?dm.kind:'direct',dm.id)
+ else if(post)ringOffice('group',post.id)
 }

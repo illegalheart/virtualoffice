@@ -1130,5 +1130,37 @@ eq("forged gate cookie 401", res.status, 401);
   eq("delivery off",lab.mailReady(),false);
  }finally{globalThis.fetch=old}
 }
+// Check the actual client notification logic without a browser audio device.
+{
+ const {runInNewContext}=await import("node:vm");
+ const js=readFileSync(new URL("./notifications.js",import.meta.url),"utf8");
+ const heard=[],cache=new Map(),user={g:0},now=Date.now();
+ const env={uid:1,me:()=>user,focused:()=>user.focus,performance:{now:()=>2000},
+  document:{addEventListener(){}},navigator:{},box:{open:false},data:{messages:[]},
+  groupItems:()=>[],localStorage:{getItem:k=>cache.get(k),setItem:(k,v)=>cache.set(k,v)},
+  record:k=>heard.push(k)};
+ runInNewContext(js.slice(js.indexOf("const officeTones="))+
+  "\nchimeContext={state:'running'};playChime=k=>{record(k);return true}",env);
+ const receive=m=>{env.data.messages.push(m);env.checkChimes(env.data.messages,[])};
+ const msg={id:1,kind:"chat",src:2,t:now};
+ receive(msg);
+ eq("silent initial messages",heard.length,0);
+ receive({...msg,id:2,src:1});
+ receive({...msg,id:3,t:now-90000});
+ eq("silent outgoing and stale messages",heard.length,0);
+ user.focus=true;
+ receive({...msg,id:4,kind:"poke"});
+ user.focus=false;
+ env.checkChimes(env.data.messages,[]);
+ eq("no deferred focus alerts",heard.length,0);
+ receive({...msg,id:5});
+ env.checkChimes(env.data.messages,[]);
+ eq("one chime per new message",heard.join(","),"direct");
+ receive({...msg,id:6,kind:"poke"});
+ eq("poke takes priority",heard.join(","),"direct,poke");
+ cache.set("dot:tones:1",JSON.stringify({enabled:false}));
+ receive({...msg,id:7,kind:"poke"});
+ eq("mute notifications",heard.length,2);
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
