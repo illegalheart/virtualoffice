@@ -184,6 +184,7 @@ export class Office {
       "events(id INTEGER PRIMARY KEY,actor INTEGER,detail TEXT,at INTEGER)",
       "device(sid TEXT PRIMARY KEY,ref TEXT UNIQUE,agent TEXT,last INTEGER)",
       "tickets(id INTEGER PRIMARY KEY,code TEXT UNIQUE,issuer INTEGER,g INTEGER,exp INTEGER,issued INTEGER,uses INTEGER,quota INTEGER)",
+      "ink_epoch(room TEXT PRIMARY KEY, token TEXT)",
       "drawing(room TEXT,k TEXT,body TEXT,revision INTEGER,author INTEGER,PRIMARY KEY(room,k))",
       "fortunes(uid INTEGER PRIMARY KEY,sign INTEGER,history TEXT)",
       "boards(room TEXT PRIMARY KEY,body TEXT,version INTEGER,author INTEGER,at INTEGER)",
@@ -370,30 +371,54 @@ export class Office {
     }
     return {day,sign,history,zodiac:ASSETS.zodiac};
   }
+  cleanInk(body){
+    check(body && typeof body==="object");
+    const {type,color}=body;
+    const n=(v,max)=>num(v,max+1);
+    check(["pen","note","text"].includes(type));
+    const clean={type,color:n(color,4)};
+    if(type==="pen"){
+      check(Array.isArray(body.points)&&body.points.length>=2&&body.points.length<=800&&body.points.length%2===0);
+      clean.points=body.points.map((v,i)=>n(v,i%2?600:1000));
+    }else{
+      clean.x=n(body.x,800);clean.y=n(body.y,460);clean.text=str(body.text,120);check(clean.text);
+    }
+    return clean;
+  }
   drawing(uid,b){
     const room=b.room;
     this.meetingRoom(uid,room);
-    if(!b.change)return {items:this.all("SELECT k,body,revision,author FROM drawing WHERE room=? ORDER BY rowid",room).map(r=>({...r,body:JSON.parse(r.body)}))};
+    const epoch=this.one("SELECT token FROM ink_epoch WHERE room=?",room)?.token||"";
+    const conflict="ボードが更新されました。最新の内容を確認してください";
+    if(b.replace!==undefined){
+      this.throttle("inkReplace"+uid,8,60000);
+      check(b.epoch===epoch && Array.isArray(b.replace) && b.replace.length<=500 && Array.isArray(b.base),conflict);
+      const rows=this.all("SELECT k,revision FROM drawing WHERE room=?",room);
+      const base=new Set(b.base);
+      check(rows.length===base.size && rows.every(r=>base.has(r.k+":"+r.revision)),conflict);
+      const bodies=b.replace.map(v=>JSON.stringify(this.cleanInk(v)));
+      const token=crypto.randomUUID();
+      this.ctx.storage.transactionSync(()=>{
+        this.run("DELETE FROM drawing WHERE room=?",room);
+        this.run("INSERT OR REPLACE INTO ink_epoch VALUES(?,?)",room,token);
+        for(const body of bodies)this.run("INSERT INTO drawing VALUES(?,?,?,?,?)",room,crypto.randomUUID(),body,1,uid);
+      });
+      this.signalRoom(room,"drawing",{reset:true,epoch:token});
+      return {epoch:token};
+    }
+    if(!b.change)return {epoch,items:this.all("SELECT k,body,revision,author FROM drawing WHERE room=? ORDER BY rowid",room).map(r=>({...r,body:JSON.parse(r.body)}))};
+    check((b.epoch??"")===epoch,conflict);
     this.throttle("ink"+uid,200,60000);
     const {k,revision,body}=b.change;
     check(typeof k==="string"&&/^[a-z0-9-]{12,48}$/.test(k));
     const old=this.one("SELECT revision,author FROM drawing WHERE room=? AND k=?",room,k);
     check((old?.revision||0)===revision,"他の人が変更しました。最新の内容を確認してください");
-    const item={k,revision:revision+1,author:old?.author??uid,body:null};
+    const item={epoch,k,revision:revision+1,author:old?.author??uid,body:null};
     if(body===null){
       check(old);
       this.run("DELETE FROM drawing WHERE room=? AND k=?",room,k);
     }else{
-      const {type,color}=body;
-      const n=(v,max)=>num(v,max+1);
-      check(["pen","note","text"].includes(type));
-      const clean={type,color:n(color,4)};
-      if(type==="pen"){
-        check(Array.isArray(body.points)&&body.points.length>=2&&body.points.length<=800&&body.points.length%2===0);
-        clean.points=body.points.map((v,i)=>n(v,i%2?600:1000));
-      }else{
-        clean.x=n(body.x,800);clean.y=n(body.y,460);clean.text=str(body.text,120);check(clean.text);
-      }
+      const clean=this.cleanInk(body);
       if(!old)check(this.one("SELECT count(*) n FROM drawing WHERE room=?",room).n<500,"ボードがいっぱいです。不要な項目を消してください");
       item.body=clean;
       this.run("INSERT INTO drawing VALUES(?,?,?,?,?) ON CONFLICT(room,k) DO UPDATE SET body=excluded.body,revision=excluded.revision",room,k,JSON.stringify(clean),item.revision,item.author);
@@ -1851,8 +1876,9 @@ export class Office {
       check(request.method === "POST" && request.headers.get("origin") === origin &&
         (request.headers.get("content-type") || "").startsWith("application/json"));
       const text = await request.text();
-      check(text.length < 100000||(x&&this.roleOf(uid)==="master"&&text.length<7000000));
+      check(text.length < 100000||(x&&text.length<2100000)||(x&&this.roleOf(uid)==="master"&&text.length<7000000));
       const b = JSON.parse(text), op = b.op;
+      check(text.length<100000 || op==="drawing" || this.roleOf(uid)==="master");
       const data = this.data;
       if (x && (x.deleted || x.suspended || this.one("SELECT uid FROM sessions WHERE sid=?",sid)?.uid!==uid))
         return json({error:"ログインし直してください"},401);

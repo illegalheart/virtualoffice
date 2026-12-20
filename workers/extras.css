@@ -18,8 +18,10 @@ dialog:has(#fortunePanel){width:780px}
 #inkForm textarea{flex:1;min-width:170px;font-size:16px}
 .inkScroll{overflow:auto;border:1px solid #c2d2e7;border-radius:12px;margin:8px 0}
 #ink{display:block;width:100%;min-width:700px;aspect-ratio:5/3;touch-action:none;user-select:none;background:radial-gradient(#cedcf0 1px,transparent 1.5px) 0 0/20px 20px #f9fcff}
-.inkLabel{box-sizing:border-box;width:100%;height:100%;padding:9px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:18px;font-weight:bold;line-height:1.25;overflow:auto}
-.inkLabel.note{border-radius:4px 4px 14px 4px;border-top:7px solid #0001;box-shadow:inset 0 -2px 0 #0001}
+.inkLabel{display:block;width:200px;height:140px}
+#inkClear{color:#ad2041;border-color:#efb6c5;margin-left:auto}
+#inkRoom .inkScroll{overscroll-behavior:contain;max-height:53dvh}
+#inkRoom #ink{max-width:none;height:auto}
 @media(max-width:660px){
  .starList{grid-template-columns:repeat(2,minmax(0,1fr))}
  #fortunePanel button,#inkRoom button,#deckStyle,#inkColor{padding:7px;font-size:13px}

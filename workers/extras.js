@@ -77,7 +77,9 @@ async function fortuneUI(mode='stars'){
 // Each completed stroke, text block or note is an independent, versioned object.
 function receiveDrawing(m){
  const host=$('inkRoom')
- if(box.open&&host?.dataset.room===m.room)host.accept(m.item)
+ if(!box.open||host?.dataset.room!==m.room)return
+ if(m.reset)host.refresh()
+ else host.accept(m.item)
 }
 function syncDrawing(){
  if(box.open&&$('inkRoom'))$('inkRoom').refresh()
@@ -88,8 +90,10 @@ function drawingUI(){
   <div class=inkBar>${opBtn('‹ 戻る','openArea()')}${opBtn('共同メモ・議事録','boardUI()')}<small id=inkStatus role=status>読込中…</small></div>
   <nav class=inkBar>${['手書き','テキスト','付箋','移動・編集','消しゴム','スクロール'].map((l,i)=>'<button data-tool="'+i+'">'+l+'</button>').join('')}
   <select id=inkColor aria-label="色"><option value=0>紺 ／ 黄</option><option value=1>緑 ／ ミント</option><option value=2>赤 ／ ピンク</option><option value=3>青 ／ 水色</option><option value=4>紫 ／ ラベンダー</option></select></nav>
+  <div class=inkBar><button data-zoom="0.8" aria-label="縮小">−</button><button id=inkZoom data-zoom="0" title="原寸に戻す">100%</button><button data-zoom="1.25" aria-label="拡大">＋</button>
+  <button data-export="png">PNG保存</button><button data-export="pdf">PDF保存</button><button data-export="json">JSON保存</button><button id=inkImport>読み込み</button><input hidden type=file id=inkFile accept=".json,application/json"><button id=inkClear>全消去</button></div>
   <form id=inkForm hidden><textarea maxlength=120 rows=2 aria-label="ボードの文字" placeholder="120文字まで" required></textarea><button class=primary>保存</button><button type=button>キャンセル</button></form>
-  <small id=inkHint></small><div class=inkScroll><svg id=ink viewBox="0 0 1000 600" xmlns="http://www.w3.org/2000/svg" aria-label="共有ホワイトボード"></svg></div>
+  <small id=inkHint></small> <small>2本指で移動・拡大縮小</small><div class=inkScroll><svg id=ink viewBox="0 0 1000 600" xmlns="http://www.w3.org/2000/svg" aria-label="共有ホワイトボード"></svg></div>
   <small>同じ会議室の参加者と共有します。操作ごとに自動保存。議事録には共同メモの本文を保存します。</small>
  </section>`)
  const host=$('inkRoom'),svg=$('ink'),form=$('inkForm'),status=$('inkStatus'),field=form.querySelector('textarea')
@@ -99,6 +103,114 @@ function drawingUI(){
  let tool=0,drag=null,draft=null,loading=false,queued=[],pending=0,ready=false
  const make=(tag,attrs)=>{const n=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n}
  const color=()=>+$('inkColor').value
+ const scroller=host.querySelector('.inkScroll')
+ let zoom=1,gesture=null,epoch='',busy=false,again=false
+ const touches=new Map()
+ function zoomAt(z,x,y,dx=0,dy=0){
+  const r=svg.getBoundingClientRect(),left=(x-r.left)/r.width,top=(y-r.top)/r.height
+  zoom=Math.min(4,Math.max(1,z))
+  svg.style.width=(Math.max(700,scroller.clientWidth)*zoom)+'px'
+  const resized=svg.getBoundingClientRect()
+  scroller.scrollLeft+=left*(resized.width-r.width)-dx
+  scroller.scrollTop+=top*(resized.height-r.height)-dy
+  $('inkZoom').textContent=Math.round(zoom*100)+'%'
+ }
+ for(const b of host.querySelectorAll('[data-zoom]'))b.onclick=()=>{
+  const r=scroller.getBoundingClientRect()
+  zoomAt(+b.dataset.zoom?zoom*(+b.dataset.zoom):1,r.left+r.width/2,r.top+r.height/2)
+ }
+ function center(){
+  const [a,b=a]=touches.values()
+  return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))}
+ }
+ function cancelDrag(){
+  drag?.line?.remove();nodes.get(drag?.old?.k)?.removeAttribute('transform');drag=null
+ }
+ function finishPointer(e){
+  touches.delete(e.pointerId)
+  if(gesture){gesture=touches.size?center():null;return true}
+  return false
+ }
+ function saveFile(blob,ext){
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(blob)
+  a.download='whiteboard-'+new Date().toISOString().replace(/[:.]/g,'-')+'.'+ext
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+ }
+ function current(){
+  if(!ready||pending||drag||loading||draft||busy)throw Error('編集中の操作や保存が終わってから実行してください')
+  return Array.from(items.values(),i=>i.body)
+ }
+ function exportBoard(format){
+  const rows=current()
+  if(format==='json'){
+   saveFile(new Blob([JSON.stringify({format:'office-board-v1',items:rows})],{type:'application/json'}),'json')
+   return
+  }
+  const c=document.createElement('canvas'),ctx=c.getContext('2d')
+  c.width=2500;c.height=1500;ctx.scale(2.5,2.5)
+  ctx.fillStyle='#f9fcff';ctx.fillRect(0,0,1000,600)
+  ctx.fillStyle='#cedcf0'
+  for(let x=10;x<1000;x+=20)for(let y=10;y<600;y+=20)ctx.fillRect(x-1,y-1,2,2)
+  ctx.lineWidth=4;ctx.lineCap=ctx.lineJoin='round'
+  for(const b of rows){
+   if(b.type==='pen'){
+    ctx.strokeStyle=colors[b.color];ctx.beginPath()
+    for(let i=0;i<b.points.length;i+=2)ctx.lineTo(b.points[i],b.points[i+1])
+    ctx.stroke()
+   }else paintLabel(ctx,b,b.x,b.y)
+  }
+  c.toBlob(async blob=>{
+   if(!blob){status.textContent='画像化できませんでした';return}
+   if(format==='png')saveFile(blob,'png')
+   else saveFile(inkPdf(new Uint8Array(await blob.arrayBuffer())),'pdf')
+  },format==='png'?'image/png':'image/jpeg',0.97)
+ }
+ function paintLabel(ctx,b,x,y){
+  ctx.save();ctx.translate(x,y)
+  if(b.type==='note'){
+   ctx.fillStyle=paper[b.color];ctx.fillRect(0,0,200,140)
+   ctx.fillStyle='#0001';ctx.fillRect(0,0,200,7)
+  }
+  ctx.fillStyle=colors[b.type==='note'?0:b.color];ctx.textBaseline='top'
+  let lines,size
+  for(size=18;size>=8;size--){
+   ctx.font='bold '+size+'px sans-serif'
+   lines=['']
+   for(const c of b.text){
+    if(c==='\n'||ctx.measureText(lines.at(-1)+c).width>182)lines.push('')
+    if(c!=='\n')lines[lines.length-1]+=c
+   }
+   if(lines.length*size*1.25<=116||size===8)break
+  }
+  ctx.scale(1,Math.min(1,116/(lines.length*size*1.25)))
+  lines.forEach((l,i)=>ctx.fillText(l,9,13+i*size*1.25))
+  ctx.restore()
+ }
+ async function replaceAll(rows){
+  if(!host.isConnected||!box.open)return
+  const count=current().length
+  const msg=rows.length?'ファイルの'+rows.length+'件で置き換えます。':'すべて消去します。'
+  if(!confirm('この会議室のボード全体（'+count+'件）を'+msg+'全員に反映され、元に戻せません。必要なら先にJSONを保存してください。'))return
+  const base=Array.from(items.values(),i=>i.k+':'+i.revision)
+  busy=true;status.textContent='反映中…'
+  try{await api('drawing',{room,epoch,base,replace:rows})}
+  finally{busy=false;await host.refresh()}
+ }
+ host.querySelectorAll('[data-export]').forEach(b=>b.onclick=()=>opRun(()=>exportBoard(b.dataset.export),b))
+ $('inkClear').onclick=()=>opRun(()=>replaceAll([]))
+ const file=$('inkFile')
+ $('inkImport').onclick=()=>file.click()
+ file.onchange=()=>opRun(async()=>{
+  const f=file.files[0];file.value=''
+  if(!f)return
+  const invalid=Error('このボードから保存したJSON（500件、2MB以内）を選んでください')
+  if(f.size>2000000)throw invalid
+  let data
+  try{data=JSON.parse(await f.text())}catch{throw invalid}
+  if(data?.format!=='office-board-v1'||!Array.isArray(data.items)||data.items.length>500)throw invalid
+  await replaceAll(data.items)
+ })
  function render(item){
   const {k,body:b}=item
   if(!b){nodes.get(k)?.remove();nodes.delete(k);items.delete(k);return}
@@ -108,10 +220,10 @@ function drawingUI(){
    node=make('polyline',{points:b.points.join(' '),fill:'none',stroke:colors[b.color],'stroke-width':4,'stroke-linecap':'round','stroke-linejoin':'round'})
   }else{
    node=make('foreignObject',{x:b.x,y:b.y,width:200,height:140})
-   const text=document.createElement('div')
-   text.className='inkLabel '+b.type;text.textContent=b.text
-   text.style.background=b.type==='note'?paper[b.color]:'transparent'
-   text.style.color=b.type==='note'?colors[0]:colors[b.color]
+   const text=document.createElement('canvas')
+   text.className='inkLabel '+b.type;text.setAttribute('aria-label',b.text)
+   text.width=300;text.height=210
+   const ctx=text.getContext('2d');ctx.scale(1.5,1.5);paintLabel(ctx,b,0,0)
    node.append(text)
   }
   node.dataset.key=k
@@ -119,26 +231,29 @@ function drawingUI(){
   nodes.set(k,node)
  }
  function apply(item){
+  if(!item||item.epoch!==undefined&&item.epoch!==epoch)return
   if((revs.get(item.k)||0)>=item.revision)return
   revs.set(item.k,item.revision);render(item)
  }
  host.accept=item=>loading?queued.push(item):apply(item)
  host.refresh=async()=>{
-  if(loading)return
+  if(loading){again=true;return}
   loading=true
   try{
    const r=await api('drawing',{room})
+   if(epoch!==r.epoch){cancelDrag();draft=null;form.hidden=true}
+   epoch=r.epoch
    svg.replaceChildren();items.clear();nodes.clear();revs.clear()
    r.items.forEach(apply);ready=true;status.textContent='共有中'
   }catch(e){ready=false;status.textContent=e.message}
-  finally{loading=false;queued.forEach(apply);queued=[]}
+  finally{loading=false;queued.forEach(apply);queued=[];if(again){again=false;host.refresh()}}
  }
  host.refresh()
  async function save(body,old){
   const change={body,k:old?.k||Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join(''),revision:old?.revision||0}
   status.textContent='保存中…';pending++
   try{
-   const r=await api('drawing',{room,change})
+   const r=await api('drawing',{room,change,epoch})
    host.accept(r.item)
    if(pending===1)status.textContent='保存済み'
    return true
@@ -148,9 +263,9 @@ function drawingUI(){
  function setTool(n){
   tool=n
   host.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.tool===n))
-  $('inkHint').textContent=['ドラッグして描きます。','置く場所を押して文字を入力します。','置く場所を押して付箋を書きます。','ドラッグで移動。文字や付箋は押すと編集できます。','消す線や付箋、文字を押してください。','指でボードをスクロールできます。'][n]
-  svg.style.touchAction=n===5?'auto':'none'
-  svg.style.cursor=n===3?'move':n===4?'pointer':'crosshair'
+  $('inkHint').textContent=['ドラッグして描きます。','置く場所を押して文字を入力します。','タップで付箋を追加、ドラッグで移動。','ドラッグで移動。文字や付箋は押すと編集できます。','消す線や付箋、文字を押してください。','指でボードをスクロールできます。'][n]
+  svg.style.touchAction='none'
+  svg.style.cursor=n===5?'grab':n===3?'move':n===4?'pointer':'crosshair'
  }
  host.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>setTool(+b.dataset.tool))
  setTool(0)
@@ -172,20 +287,33 @@ function drawingUI(){
   return [clamp((e.clientX-r.left)*1000/r.width,1000),clamp((e.clientY-r.top)*600/r.height,600)]
  }
  svg.onpointerdown=e=>{
-  if(loading||tool===5||!ready||drag||draft||e.button!==0)return
+  if(e.button!==0||busy||draft||loading||!ready)return
+  if(e.pointerType==='touch'||tool===5){
+   svg.setPointerCapture(e.pointerId)
+   touches.set(e.pointerId,{x:e.clientX,y:e.clientY})
+   if(touches.size>1||tool===5){cancelDrag();gesture=center();return}
+  }
+  if(drag)return
   const old=items.get(e.target.closest('[data-key]')?.dataset.key),[x,y]=point(e)
-  if(tool===4){if(old)save(null,old);return}
-  if(tool===1||tool===2)return edit({type:tool===1?'text':'note',x:clamp(x,800),y:clamp(y,460),color:color()})
+  const move=tool===3||tool===2&&old?.body.type==='note'
   if(tool===3&&!old)return
   svg.setPointerCapture(e.pointerId)
-  drag={id:e.pointerId,x,y,old:tool===3?old:null}
+  drag={id:e.pointerId,x,y,old:move?old:null}
+  if(!move&&tool!==0){drag.tap=tool;drag.target=old;return}
   if(!drag.old){
    drag.line=make('polyline',{fill:'none',stroke:colors[color()],'stroke-width':4,'stroke-linecap':'round'})
    drag.points=[x,y];svg.append(drag.line)
   }
  }
  svg.onpointermove=e=>{
-  if(drag?.id!==e.pointerId)return
+  if(touches.has(e.pointerId)){
+   touches.set(e.pointerId,{x:e.clientX,y:e.clientY})
+   if(gesture){
+    const a=gesture,b=center()
+    zoomAt(zoom*b.d/a.d,a.x,a.y,b.x-a.x,b.y-a.y);gesture=b;return
+   }
+  }
+  if(drag?.id!==e.pointerId||drag.tap)return
   const [x,y]=point(e),d=drag
   if(d.line){
    if(d.points.length<800)d.points.push(x,y)
@@ -194,13 +322,17 @@ function drawingUI(){
   }else nodes.get(d.old.k)?.setAttribute('transform','translate('+(x-d.x)+' '+(y-d.y)+')')
  }
  svg.onpointercancel=e=>{
-  if(drag?.id!==e.pointerId)return
-  drag.line?.remove();nodes.get(drag.old?.k)?.removeAttribute('transform');drag=null
+  finishPointer(e)
+  if(drag?.id===e.pointerId)cancelDrag()
  }
  svg.onpointerup=async e=>{
-  if(drag?.id!==e.pointerId)return
+  if(finishPointer(e)||drag?.id!==e.pointerId)return
   const d=drag,[x,y]=point(e),dx=x-d.x,dy=y-d.y
   drag=null
+  if(d.tap){
+   if(d.tap===4){if(d.target)save(null,d.target);return}
+   return edit({type:d.tap===1?'text':'note',x:clamp(x,800),y:clamp(y,460),color:color()})
+  }
   if(d.line){
    if(d.points.length===2)d.points.push(x,y)
    await save({type:'pen',points:d.points,color:color()});d.line.remove();return
@@ -215,4 +347,26 @@ function drawingUI(){
   }else{b.x=clamp(b.x+dx,800);b.y=clamp(b.y+dy,460)}
   await save(b,d.old)
  }
+}
+
+// One landscape page. The JPEG contains the same Japanese glyphs as the PNG.
+function inkPdf(jpeg){
+ const parts=[],offsets=[]
+ let length=0
+ function append(data){parts.push(data);length+=data.length}
+ function obj(n,body){
+  offsets.push(String(length).padStart(10,'0')+' 00000 n \n')
+  append(n+' 0 obj\n'+body)
+ }
+ append('%PDF-1.4\n')
+ obj(1,'<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
+ obj(2,'<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n')
+ obj(3,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /XObject << /Board 4 0 R >> >> /Contents 5 0 R >>\nendobj\n')
+ obj(4,'<< /Type /XObject /Subtype /Image /Width 2500 /Height 1500 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpeg.length+' >>\nstream\n')
+ append(jpeg);append('\nendstream\nendobj\n')
+ const draw='q 800 0 0 480 21 57 cm /Board Do Q\n'
+ obj(5,'<< /Length '+draw.length+' >>\nstream\n'+draw+'endstream\nendobj\n')
+ const start=length
+ append('xref\n0 6\n0000000000 65535 f \n'+offsets.join('')+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+start+'\n%%EOF\n')
+ return new Blob(parts,{type:'application/pdf'})
 }
