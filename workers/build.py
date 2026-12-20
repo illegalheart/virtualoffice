@@ -289,7 +289,7 @@ def build_assets():
     app=app.replace("[x.name,x.nick].some", "[x.name,x.nick,whereabouts(x)].some").replace("名前を入力", "名前・部署・場所を入力")
     app=app.replace("function spotKey(x){","function spotKey(x){if(x.lockedOut)return '';").replace("function spotOf(x){","function spotOf(x){if(x.lockedOut)return '';")
     app=app.replace("modal('オフィス管理',", """modal('オフィス管理','<button class="wide primary" onclick="operations()">運用管理・セキュリティ</button>'+""")
-    app=app.replace("else spacePacket(m)", "else if(['boardUpdate','visitorUpdate'].includes(m.type))roomUpdate(m);else spacePacket(m)")
+    app=app.replace("else spacePacket(m)", "else if(['boardUpdate','visitorUpdate','drawing'].includes(m.type))roomUpdate(m);else spacePacket(m)")
     app=app.replace(" <small>同じエリアの人だけ", """ ${meeting?roomTools():''}
  <small>同じエリアの人だけ""")
     app=app.replace("modal('自分の設定',roleBadge(x)+", """modal('自分の設定',roleBadge(x)+'<button class=wide onclick="opRun(deviceUI)">ログイン端末</button>'+""")
@@ -312,7 +312,8 @@ def build_assets():
     art = resource("desktop-art.js").replace("/*DESK_REGIONS*/[]", json.dumps(regions))
     art = art.replace("DESK_HASH", hashlib.sha256(atlas).hexdigest()[:16])
     app=art+"\n"+resource("desktop.js")+"\n"+app
-    app=resource("operations.js")+"\n"+app
+    app=resource("operations.js")+"\n"+resource("extras.js")+"\n"+app
+    app=app.replace("liveRetry=1000;syncSpace()", "liveRetry=1000;syncSpace();syncDrawing()")
     app=resource("collaboration.js")+"\n"+app
     app=resource("notifications.js")+"\n"+app
     # External login is separate from presence and chat.
@@ -358,11 +359,14 @@ def build_assets():
     page = page.replace("src=app.js>", f'src="app.js?v={version}">')
     return {
         **icons,
+        "zodiac":json.loads(resource("fortune/zodiac.json")),
+        "tarotTemplates":{k:resource("fortune/"+k+".html") for k in ("daily","spread")},
+        "tarotArt":{k:["data:image/png;base64,"+base64.b64encode(open(os.path.join(ROOT,"fortune",k,str(i)+".png"),"rb").read()).decode("ascii") for i in range(23)] for k in ("tarot","business","classic")},
         "index.html": page,
         "app.js": app,
         "desktop-atlas": "data:image/webp;base64," + base64.b64encode(atlas).decode("ascii"),
         "visitor.html": resource("visitor.html"),
-        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css") + resource("operations.css") + resource("desktop.css"),
+        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css") + resource("operations.css") + resource("desktop.css") + resource("extras.css"),
     }
 
 

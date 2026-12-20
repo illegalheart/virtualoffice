@@ -1,0 +1,508 @@
+<!doctype html><html lang=ja><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>タロット占い 本格版</title><style>
+*{box-sizing:border-box}
+body{font-family:"Hiragino Maru Gothic ProN","Yu Gothic",sans-serif;background:#0b1730;color:#f4f1e9;margin:0;padding:20px 14px 48px;text-align:center;min-height:100vh;position:relative;overflow-x:hidden;
+background-image:radial-gradient(circle at 50% 0%,#1d3a6e 0,#0b1730 55%)}
+#stars{position:fixed;inset:0;pointer-events:none;z-index:0}
+.pxstar{position:absolute;background:#f4f1e9;animation:twinkle 2.4s steps(2,jump-none) infinite}
+@keyframes twinkle{0%,100%{opacity:.25}50%{opacity:1}}
+main{position:relative;z-index:1;max-width:860px;margin:0 auto}
+h1{font-size:24px;letter-spacing:2px;margin:6px 0 4px;padding:0 64px;text-shadow:3px 3px 0 #173665}
+p.sub{opacity:.85;font-size:14px;margin:0 0 14px}
+.panel{background:rgba(15,30,54,.72);border:2px solid #2c4a7d;border-radius:16px;padding:16px;margin:14px auto;max-width:680px}
+label.q{display:block;text-align:left;font-size:13px;letter-spacing:1px;margin-bottom:6px;color:#cdbd93}
+#question{width:100%;font-size:16px;padding:10px 12px;border-radius:10px;border:2px solid #e8b64c;background:#fffdf4;color:#223}
+.spreads{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:14px 0 4px}
+.spread-btn{flex:1 1 150px;max-width:210px;background:#12295c;color:#f4f1e9;border:2px solid #2c4a7d;border-radius:14px;padding:12px 8px;cursor:pointer;font:inherit;transition:transform .15s,border-color .15s,background .15s}
+.spread-btn b{display:block;font-size:16px;letter-spacing:1px}
+.spread-btn span{display:block;font-size:12px;opacity:.8;margin-top:4px;line-height:1.5}
+.spread-btn:hover{transform:translateY(-2px)}
+.spread-btn.sel{border-color:#e8b64c;background:#1d3a6e;box-shadow:0 0 0 2px rgba(232,182,76,.35)}
+.big-btn{background:#6ecb86;color:#0f1e36;border:none;border-radius:999px;padding:13px 42px;font-size:17px;font-weight:bold;letter-spacing:2px;cursor:pointer;box-shadow:0 4px 0 #3f9e5f;font-family:inherit;transition:transform .15s}
+.big-btn:hover{transform:translateY(-2px)}
+.big-btn:disabled{opacity:.45;cursor:default;transform:none}
+.ghost-btn{background:transparent;color:#f4f1e9;border:2px solid #e8b64c;border-radius:999px;padding:9px 26px;font-size:14px;font-weight:bold;letter-spacing:1px;cursor:pointer;font-family:inherit;margin:4px}
+#status{font-size:15px;letter-spacing:1px;min-height:24px;margin:10px 0 2px;color:#ffd97a;text-shadow:2px 2px 0 #0f1e36}
+/* やり直しボタン: 連打する中央〜下部を避け、画面右上に小さく固定 */
+#againBtn{position:fixed;top:10px;right:10px;z-index:80;background:rgba(15,30,54,.75);color:rgba(244,241,233,.85);border:1.5px solid rgba(232,182,76,.6);border-radius:999px;padding:6px 14px;font-size:12px;letter-spacing:1px;cursor:pointer;font-family:inherit}
+#againBtn:hover{color:#ffd97a;border-color:#e8b64c}
+/* 右回しマゼマゼ */
+#mazeWrap{display:none;max-width:640px;margin:8px auto}
+#mazeQuestion{font-size:16px;line-height:1.7;color:#ffd97a;text-shadow:2px 2px 0 #0f1e36;margin:8px 0 4px}
+#mazeHint{font-size:13px;opacity:.85;margin:0 0 8px;line-height:1.6}
+#mazeArea{position:relative;height:min(430px,105vw);border:2px solid #2c4a7d;border-radius:50%/42%;background:radial-gradient(ellipse at 50% 45%,#1d3a6e 0,#12295c 62%,#0f1e36 100%);box-shadow:inset 0 0 60px rgba(0,0,0,.55);touch-action:none;cursor:grab;overflow:hidden}
+#mazeArea:active{cursor:grabbing}
+#mazeArea .ring{position:absolute;inset:9% 13%;border:2px dashed rgba(232,182,76,.35);border-radius:50%;pointer-events:none}
+#mazeArea .arrow{position:absolute;right:6%;top:16%;font-size:26px;color:rgba(255,217,122,.8);pointer-events:none;animation:spinHint 3.2s linear infinite}
+@keyframes spinHint{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+.mazecard{position:absolute;left:0;top:0;width:64px;aspect-ratio:120/210;border-radius:7px;overflow:hidden;border:2px solid #e8b64c;box-shadow:0 6px 12px rgba(0,0,0,.5);background:#12295c;pointer-events:none;will-change:transform}
+.mazecard img{width:100%;height:100%;object-fit:cover;image-rendering:pixelated;display:block}
+.mazecard.gather{transition:transform .8s cubic-bezier(.3,.7,.3,1)}
+#mazeMeterWrap{height:14px;background:#12295c;border:2px solid #2c4a7d;border-radius:999px;margin:12px 4px 4px;overflow:hidden}
+#mazeMeter{height:100%;width:0;background:linear-gradient(90deg,#6ecb86,#ffd97a);border-radius:999px;transition:width .15s}
+#mazePct{font-size:13px;color:#ffd97a;letter-spacing:1px}
+#mazeSkip{position:absolute;top:10px;left:10px;z-index:5;background:rgba(15,30,54,.75);color:rgba(244,241,233,.85);border:1.5px solid rgba(232,182,76,.6);border-radius:999px;padding:6px 14px;font-size:12px;letter-spacing:1px;cursor:pointer;font-family:inherit}
+#mazeSkip:hover{color:#ffd97a;border-color:#e8b64c}
+/* 山札（シャッフル2回＋上から引く） */
+#deckArea{display:none;margin:6px auto 0;text-align:center}
+#deckPile{position:relative;width:118px;aspect-ratio:120/210;margin:14px auto 6px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#deckPile .pile{position:absolute;inset:0;border-radius:9px;overflow:hidden;border:2px solid #e8b64c;background:#12295c;box-shadow:0 8px 16px rgba(0,0,0,.5)}
+#deckPile .pile img{width:100%;height:100%;object-fit:cover;image-rendering:pixelated;display:block;pointer-events:none}
+#deckPile .pile.p1{transform:translate(5px,-5px)}
+#deckPile .pile.p2{transform:translate(10px,-10px)}
+#deckPile:active .pile.p0{transform:translateY(2px)}
+#deckPile.cutting .pile.p2{animation:cutTop .9s ease-in-out both}
+#deckPile.cutting .pile.p0{animation:cutBottom .9s ease-in-out both}
+@keyframes cutTop{0%{transform:translate(10px,-10px)}35%{transform:translate(96px,-34px) rotate(7deg)}70%{transform:translate(96px,4px) rotate(2deg)}100%{transform:translate(5px,-5px) rotate(0)}}
+@keyframes cutBottom{0%{transform:translate(0,0)}35%{transform:translate(-52px,10px) rotate(-4deg)}70%{transform:translate(-52px,-16px) rotate(-1deg)}100%{transform:translate(10px,-10px) rotate(0)}}
+#deckCount{position:absolute;right:-16px;top:-16px;z-index:3;background:#e8b64c;color:#0f1e36;font-weight:bold;font-size:13px;border-radius:999px;min-width:32px;padding:4px 8px;box-shadow:0 3px 8px rgba(0,0,0,.4)}
+#deckLabel{font-size:14px;color:#ffd97a;letter-spacing:1px;text-shadow:2px 2px 0 #0f1e36;min-height:22px}
+/* スプレッド配置 */
+#stage{display:none;position:relative;margin:8px auto;max-width:760px;width:100%}
+#stage.one{height:min(430px,118vw)}#stage.three{height:min(360px,92vw)}#stage.celtic{height:min(740px,196vw)}
+.slot{position:absolute;transform:translate(-50%,-50%);text-align:center}
+.slot .ph{border:2px dashed rgba(232,182,76,.55);border-radius:10px;background:rgba(18,41,92,.45);display:flex;align-items:center;justify-content:center;color:rgba(244,241,233,.75);font-size:12px;letter-spacing:1px;padding:4px}
+.slot .poslabel{font-size:12px;color:#ffd97a;letter-spacing:1px;margin-top:5px;text-shadow:2px 2px 0 #0f1e36;white-space:nowrap}
+.slot .poslabel small{display:block;color:rgba(244,241,233,.75);font-size:10px;letter-spacing:0}
+.tcard{position:relative;perspective:800px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.tcard .inner{position:relative;width:100%;height:100%;transition:transform .85s cubic-bezier(.3,.65,.3,1.08);transform-style:preserve-3d}
+.tcard.flipped .inner{transform:rotateY(180deg)}
+.tcard .face{position:absolute;inset:0;border-radius:9px;overflow:hidden;backface-visibility:hidden;-webkit-backface-visibility:hidden;border:2px solid #e8b64c;background:#12295c;box-shadow:0 8px 16px rgba(0,0,0,.5);transition:visibility 0s linear .42s}
+.tcard .front{transform:rotateY(180deg);visibility:hidden}
+.tcard.flipped .front{visibility:visible}
+.tcard.flipped .back{visibility:hidden}
+.tcard img{width:100%;height:100%;object-fit:cover;image-rendering:pixelated;display:block}
+.tcard .front.rev img{transform:rotate(180deg)}
+.tcard .plate{position:absolute;left:3px;right:3px;bottom:3px;background:rgba(15,30,54,.88);border:1.5px solid #e8b64c;border-radius:7px;padding:2px 3px 3px;color:#f4f1e9;line-height:1.25}
+.tcard .plate .nm{font-size:12px;font-weight:bold;letter-spacing:1px}
+.tcard .plate .pos{font-size:10px;font-weight:bold}
+.tcard .plate .pos.up{color:#6ecb86}.tcard .plate .pos.rev{color:#ffd97a}
+.tcard:not(.flipped):hover .inner{transform:translateY(-5px)}
+.tcard.waiting{cursor:default;opacity:.96}
+.flyer{position:fixed;z-index:60;border-radius:9px;overflow:hidden;border:2px solid #e8b64c;box-shadow:0 14px 26px rgba(0,0,0,.55);pointer-events:none;background:#12295c}
+.flyer img{width:100%;height:100%;object-fit:cover;image-rendering:pixelated;display:block}
+.spark{position:fixed;pointer-events:none;z-index:70;animation:burst .95s steps(9) forwards}
+@keyframes burst{0%{transform:translate(0,0) scale(1) rotate(0);opacity:1}100%{transform:translate(var(--dx),var(--dy)) scale(.2) rotate(160deg);opacity:0}}
+/* 解釈 */
+#reading{display:none;max-width:680px;margin:20px auto 0;text-align:left}
+#reading h2{font-size:19px;letter-spacing:2px;text-align:center;text-shadow:2px 2px 0 #173665}
+.rcard{background:#fffdf4;color:#223;border:3px solid #e8b64c;border-radius:14px;padding:13px 18px;margin:10px 0;box-shadow:0 8px 18px rgba(0,0,0,.3);animation:rise .5s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.rcard h3{margin:2px 0 6px;font-size:16px}
+.rcard h3 .pl{color:#a07c2c;font-size:13px;letter-spacing:1px}
+.rcard h3 .badge{font-size:11px;border-radius:999px;padding:2px 10px;margin-left:8px;vertical-align:2px}
+.badge.up{background:#6ecb86;color:#0f1e36}.badge.rev{background:#e8b64c;color:#0f1e36}
+.rcard p{line-height:1.75;font-size:14.5px;margin:6px 0}
+.rcard .kw b{color:#a07c2c}
+.rcard .act{background:#eef7ec;border-left:5px solid #6ecb86;border-radius:8px;padding:9px 13px}
+.rcard .act.warn{background:#fdf0dc;border-left-color:#e8b64c}
+#summary{background:linear-gradient(180deg,#1d3a6e,#12295c);border:3px solid #e8b64c;border-radius:16px;padding:18px 22px;margin:18px 0;box-shadow:0 10px 24px rgba(0,0,0,.4)}
+#summary h3{margin:0 0 8px;font-size:17px;letter-spacing:2px;color:#ffd97a}
+#summary p{line-height:1.85;font-size:15px;margin:7px 0}
+.note{opacity:.75;font-size:13px;margin-top:18px;line-height:1.7}
+.hidden{display:none!important}
+@media (max-width:560px){
+ .tcard .plate .nm{font-size:10px}.slot .poslabel{font-size:11px}
+ .mazecard{width:52px}
+ #deckPile{width:104px}
+}
+@media (prefers-reduced-motion:reduce){
+ .pxstar{animation:none}.tcard .inner{transition:none}.tcard .face{transition:none}
+ #mazeArea .arrow{animation:none}.mazecard.gather{transition:none}
+ #deckPile.cutting .pile{animation:none}.rcard{animation:none}.spark{display:none}
+}
+</style></head><body>
+<div id=stars aria-hidden=true></div>
+<button id=againBtn class=hidden>↺ やり直し</button>
+<main>
+<h1>🃏 タロット占い</h1>
+<p class=sub id=date></p>
+
+<section class=panel id=setup>
+ <label class=q for=question>占いたいことを入力（任意）</label>
+ <input id=question maxlength=80 placeholder="例：今日の仕事は？／この企画はうまくいく？" autocomplete=off>
+ <div class=spreads id=spreads></div>
+ <p style="margin:14px 0 4px"><button class=big-btn id=startBtn>カードを混ぜて占う</button></p>
+</section>
+
+<p id=status aria-live=polite></p>
+<section id=mazeWrap>
+ <p id=mazeQuestion></p>
+ <p id=mazeHint>占いたいことを思い浮かべながら、指で右回り（時計回り）にぐるぐる混ぜてください</p>
+ <div style="position:relative">
+  <button id=mazeSkip>混ぜ終わったら次へ</button>
+  <div id=mazeArea><div class=ring></div><div class=arrow aria-hidden=true>↻</div></div>
+ </div>
+ <div id=mazeMeterWrap><div id=mazeMeter></div></div>
+ <p id=mazePct>混ぜ具合 0%</p>
+</section>
+<div id=deckArea>
+ <div id=deckPile role=button aria-label="山札">
+  <div class="pile p0"><img src="@@img22@@" alt=""></div>
+  <div class="pile p1"><img src="@@img22@@" alt=""></div>
+  <div class="pile p2"><img src="@@img22@@" alt=""></div>
+  <div id=deckCount>22</div>
+ </div>
+ <p id=deckLabel></p>
+</div>
+<div id=stage></div>
+<p id=controls class=hidden>
+ <button class=ghost-btn id=flipAllBtn>全部めくる</button>
+</p>
+
+<section id=reading></section>
+<p class=note>質問はこの画面だけに表示します。今日の1枚は同じ日なら同じ結果です。</p>
+</main>
+<script>
+const CARDS=[{"n": 0, "name": "愚者", "en": "The Fool", "sym": "🎒", "img": "@@img0@@", "up": {"kw": "自由・新しい一歩", "work": "型にはまらない発想が活きる日。新しい挑戦や寄り道から、思わぬ近道や出会いが生まれます", "act": "思いついたことは遠慮せずメモして、まず小さく試してみるともっと伸びます"}, "rev": {"kw": "無謀・足元がおろそか", "work": "勢いが空回りしやすい日。確認不足のまま進むと、宛先違いや約束の取り違えなど小さなミスが出やすくなります", "act": "送信・提出の前に宛先と添付、締切を声に出して確認すると立て直せます"}}, {"n": 1, "name": "魔術師", "en": "The Magician", "sym": "🪄", "img": "@@img1@@", "up": {"kw": "始める力・工夫", "work": "手元の道具と知識で十分に進められる日。あなたの工夫と段取りがそのまま成果になります", "act": "完成を待たず、試作やたたき台を早めに見せると話が一気に進みます"}, "rev": {"kw": "準備不足・空回り", "work": "やる気はあるのに材料や段取りが揃わず、空回りしやすい日。手をつけるほど散らかる恐れがあります", "act": "始める前に必要なものを3つだけ書き出し、足りない分は先に頼んでおくと立て直せます"}}, {"n": 2, "name": "女教皇", "en": "The High Priestess", "sym": "🌙", "img": "@@img2@@", "up": {"kw": "直感・静かな集中", "work": "静かに考える時間が良い判断につながる日。直感も冴えていて、違和感はたいてい当たります", "act": "会議の前に自分の考えを1行にまとめておくと、発言の説得力がぐっと増します"}, "rev": {"kw": "抱え込み・考えすぎ", "work": "情報を抱え込んで周りが動けなくなっているかもしれません。考えすぎて決断が遅れる日でもあります", "act": "進捗や迷っている点をひとこと共有するだけで、周りの助けが入って立て直せます"}}, {"n": 3, "name": "女帝", "en": "The Empress", "sym": "🌸", "img": "@@img3@@", "up": {"kw": "育てる・豊かさ", "work": "人を育てる・場を整えることが実る日。あなたのひとことが後輩やチームの大きな助けになります", "act": "誰かの良いところを具体的に伝えてみてください。場の空気が温まり、仕事も回りやすくなります"}, "rev": {"kw": "頑張りすぎ・甘え", "work": "頑張りすぎや、逆に甘えが出やすい日。面倒を見すぎて自分の仕事が後回しになっていませんか", "act": "休憩を先に予定へ入れて、自分のタスクを1つ終わらせてから人を手伝うと立て直せます"}}, {"n": 4, "name": "皇帝", "en": "The Emperor", "sym": "👑", "img": "@@img4@@", "up": {"kw": "決断・段取り", "work": "決めることが進捗になる日。優先順位をはっきり示すと、チーム全体が動きやすくなります", "act": "今日やることを3つに絞って宣言してみてください。あなたの決断が周りの迷いを消します"}, "rev": {"kw": "独断・固さ", "work": "正しさにこだわりすぎて、周りとぶつかりやすい日。独断で進めると後から反発や手戻りが出ます", "act": "決める前に相手の案を一度復唱して受け止めると、合意が取れて立て直せます"}}, {"n": 5, "name": "教皇", "en": "The Hierophant", "sym": "🔔", "img": "@@img5@@", "up": {"kw": "相談・学び", "work": "先輩や詳しい人に聞くと一気に進む日。教わる姿勢が信頼にもつながります", "act": "気になっていたことを1つ、背景を添えて質問してみてください。答えが返りやすくなります"}, "rev": {"kw": "型にはまる・聞きすぎ", "work": "マニュアルや前例に縛られて、自分の判断が止まりやすい日。人の意見を聞きすぎて迷いが増えることもあります", "act": "小さな改善を1つ自分のやり方で試し、結果をメモすると自信を取り戻せます"}}, {"n": 6, "name": "恋人", "en": "The Lovers", "sym": "💞", "img": "@@img6@@", "up": {"kw": "選択・協力", "work": "人と組むと力が出る日。良い選択ができて、協力関係も深まります", "act": "一緒に進めたい人に声をかけてみてください。迷ったらワクワクする方を選ぶともっと良くなります"}, "rev": {"kw": "迷い・流される", "work": "選択に迷って決めきれない日。周りに合わせすぎて、自分の希望が見えなくなっていませんか", "act": "自分の希望を1文で書き出してから伝えると、誤解なく立て直せます"}}, {"n": 7, "name": "戦車", "en": "The Chariot", "sym": "🐎", "img": "@@img7@@", "up": {"kw": "前進・集中力", "work": "一気に進める勢いがある日。ゴールを決めて集中すれば、目に見える成果が出ます", "act": "タイマーを25分セットして脇目を振らず進んでみてください。勢いがそのまま追い風になります"}, "rev": {"kw": "暴走・方向違い", "work": "急ぎすぎて方向を間違えやすい日。勢いのまま進むと、手戻りが大きくなる恐れがあります", "act": "途中で一度立ち止まって中間チェックを入れると、軌道修正できて立て直せます"}}, {"n": 8, "name": "力", "en": "Strength", "sym": "🦁", "img": "@@img8@@", "up": {"kw": "粘り・優しさ", "work": "力ずくでなく粘りと優しさで進む日。難しい相手にも穏やかに対応すれば道が開けます", "act": "返信を書く前に深呼吸してみてください。あなたの落ち着きが場を制します"}, "rev": {"kw": "消耗・力み", "work": "肩に力が入りすぎて消耗している日。完璧を目指すほど手が止まりやすくなります", "act": "まず8割の版を共有してみてください。力を抜くほど本来の力が戻ります"}}, {"n": 9, "name": "隠者", "en": "The Hermit", "sym": "🏮", "img": "@@img9@@", "up": {"kw": "内省・探求", "work": "一人で掘り下げるのに向く日。調べ物や整理が、後の大きな時短になります", "act": "気になるテーマを15分だけ調べてメモに残すと、知識が資産になってもっと良くなります"}, "rev": {"kw": "孤立・考えすぎ", "work": "考え込みすぎて孤立しやすい日。一人で抱えるほど答えが遠のきます", "act": "休憩エリアで誰かと話してみてください。雑談の中にヒントが転がっています"}}, {"n": 10, "name": "運命の輪", "en": "Wheel of Fortune", "sym": "🎡", "img": "@@img10@@", "up": {"kw": "転機・流れ", "work": "流れが変わる兆しの日。予定変更や偶然の出会いが、良い方向へ運んでくれます", "act": "誘われたらまず「いいですね」と返してみてください。流れに乗るほど好機が増えます"}, "rev": {"kw": "停滞・タイミングのずれ", "work": "物事が進みにくく、タイミングがずれやすい日。無理に動かそうとすると空回りします", "act": "今日は充電と割り切り、机とフォルダを5分片づけて次の波に備えると立て直せます"}}, {"n": 11, "name": "正義", "en": "Justice", "sym": "⚖️", "img": "@@img11@@", "up": {"kw": "公平・バランス", "work": "事実と数字で話すと通りやすい日。判断基準を先に示せば、議論がすっきり進みます", "act": "提案に根拠の数字を1つ添えてみてください。あなたの公平さが信頼を集めます"}, "rev": {"kw": "不公平・偏り", "work": "仕事量や時間の偏りが出やすい日。無理を抱えたまま進むと、不満やミスにつながります", "act": "今日の予定を声に出して確認し、無理な分は早めに相談すると調整が効きます"}}, {"n": 12, "name": "吊るされた男", "en": "The Hanged Man", "sym": "🙃", "img": "@@img12@@", "up": {"kw": "視点転換・待つ", "work": "視点を変えると答えが見える日。待つ時間も、実は必要な熟成の時間です", "act": "資料を相手の立場で読み直してみてください。文章も提案もぐっと良くなります"}, "rev": {"kw": "無駄な我慢・停滞", "work": "我慢が長引いて停滞している日。待っているだけでは状況が変わりません", "act": "5分で終わる作業から手をつけてみてください。小さな一歩で景色が変わります"}}, {"n": 13, "name": "死神", "en": "Death", "sym": "🍂", "img": "@@img13@@", "up": {"kw": "区切り・切り替え", "work": "終わりと始まりの日。古いタスクややり方に区切りをつけると、新しい流れが入ってきます", "act": "終わった仕事を1つ「完了」に移してみてください。身軽になるほど次が早くなります"}, "rev": {"kw": "引きずる・手放せない", "work": "終わったはずのことを引きずりやすい日。手放せない分、新しい仕事の置き場がなくなっています", "act": "いきなり捨てず、まず不要なものを一覧にしてみてください。判断が楽になって立て直せます"}}, {"n": 14, "name": "節制", "en": "Temperance", "sym": "🍵", "img": "@@img14@@", "up": {"kw": "調和・ペース", "work": "無理のないペースが長続きする日。仕事と休憩のリズムが整い、集中が続きます", "act": "1時間ごとに立ち上がって伸びをしてみてください。ペースを守るほど午後の質が上がります"}, "rev": {"kw": "詰め込み・ペースの乱れ", "work": "詰め込みすぎてペースが乱れる日。このままでは夕方に失速する恐れがあります", "act": "予定を1つだけ後ろにずらしてみてください。余裕が戻って立て直せます"}}, {"n": 15, "name": "悪魔", "en": "The Devil", "sym": "🍩", "img": "@@img15@@", "up": {"kw": "誘惑・執着", "work": "甘い誘惑や寄り道に引かれやすい日。スマホやおやつ、つい長引く雑談に時間を取られがちです", "act": "楽しみは時間を決めて味わってみてください。メリハリがつけば誘惑は味方になります"}, "rev": {"kw": "悪習慣・抜け出せない", "work": "つい続けてしまう習慣に縛られやすい日。分かっていてもやめられない、が積み重なっています", "act": "やめるより置き換えが効きます。スマホを見る代わりに水を飲む、など小さな置き換えから立て直せます"}}, {"n": 16, "name": "塔", "en": "The Tower", "sym": "🗼", "img": "@@img16@@", "up": {"kw": "崩壊・刷新", "work": "思い込みや前提が崩れる日。トラブルや急な変更が起きても、それは古い仕組みを作り直す入口です", "act": "気づいた改善点をメモして共有してみてください。崩れた所から新しい形が作れます"}, "rev": {"kw": "崩壊の予兆・先送り", "work": "小さな不具合や違和感を先送りしていると、後で大きく崩れる恐れがある日です", "act": "気になる箇所を今日のうちに1つ直しておくと、大事になる前に立て直せます"}}, {"n": 17, "name": "星", "en": "The Star", "sym": "⭐", "img": "@@img17@@", "up": {"kw": "希望・ひらめき", "work": "希望とひらめきに恵まれる日。将来の話をすると仲間が集まってきます", "act": "やりたいことを誰かに話してみてください。言葉にするほど実現に近づきます"}, "rev": {"kw": "失望・自信のなさ", "work": "理想と現実の差に落ち込みやすい日。自信が持てず、一歩が重くなっています", "act": "目標を今日できる最小の1タスクに落としてみてください。小さな完了が自信を戻します"}}, {"n": 18, "name": "月", "en": "The Moon", "sym": "🌕", "img": "@@img18@@", "up": {"kw": "想像・感受性", "work": "想像力が冴える日。ただし曖昧さも増すので、伝達には工夫が要ります", "act": "説明に簡単な図や例えを添えてみてください。あなたの感受性が誤解を防ぎます"}, "rev": {"kw": "不安・誤解", "work": "不安や誤解が膨らみやすい日。確認しないまま思い込むと、すれ違いが大きくなります", "act": "気になる点は直接確認してみてください。情報が1つ増えるだけで気持ちが晴れます"}}, {"n": 19, "name": "太陽", "en": "The Sun", "sym": "☀️", "img": "@@img19@@", "up": {"kw": "成功・明るさ", "work": "明るく進める日。成果が出やすく、周りとの関係も温まります", "act": "できたことを素直に報告してみてください。喜びを分けるほど場が明るくなります"}, "rev": {"kw": "曇り・空回り", "work": "頑張っているのに手応えが薄い日。明るく振る舞いすぎて疲れていませんか", "act": "良かったことを1つ書き出してみてください。小さな光を確認すると気分が上向きます"}}, {"n": 20, "name": "審判", "en": "Judgement", "sym": "📯", "img": "@@img20@@", "up": {"kw": "目覚め・再挑戦", "work": "眠っていた企画や昔の案が息を吹き返す日。再挑戦に追い風が吹いています", "act": "止まっていた件にひとこと連絡してみてください。声をかけ直すだけで話が動き出します"}, "rev": {"kw": "後悔・決断の先送り", "work": "過去の判断を引きずって、決断を先送りしやすい日。周りの評価を気にしすぎていませんか", "act": "本当にやりたいことをメモに書いてみてください。自分の声を確認すると立て直せます"}}, {"n": 21, "name": "世界", "en": "The World", "sym": "🌍", "img": "@@img21@@", "up": {"kw": "完成・達成", "work": "ひと区切りつく達成の日。完成を祝うことで、次の流れも良くなります", "act": "完了した仕事を振り返って記録してみてください。達成感が次の挑戦の燃料になります"}, "rev": {"kw": "未完成・あと一歩", "work": "完成まであと少しの所で詰めが甘くなりやすい日。最後の確認不足が評価を落とす恐れがあります", "act": "最終チェックリストを1回通してみてください。丁寧な仕上げで評価が一段上がります"}}];
+const SPREADS={
+ one:{label:'ワンオラクル',desc:'1枚引き。「今日の1枚」として毎日引く基本形',cw:150,
+  pos:[{key:'today',label:'今日の1枚',sub:'今日のテーマ',x:50,y:46}]},
+ three:{label:'スリーカード',desc:'3枚引き。過去→現在→未来の流れを読む',cw:132,
+  pos:[{key:'past',label:'過去',sub:'ここまでの流れ',x:20,y:46},
+       {key:'present',label:'現在',sub:'いまの状況',x:50,y:46},
+       {key:'future',label:'未来',sub:'この先の見通し',x:80,y:46}]},
+ celtic:{label:'ケルト十字',desc:'10枚引き。本格的な総合リーディング',cw:84,
+  pos:[{key:'present',label:'現在',sub:'いまの状況',x:30,y:50},
+       {key:'cross',label:'障害',sub:'立ちはだかるもの',x:30,y:50,rot:90},
+       {key:'conscious',label:'顕在意識',sub:'頭で考えていること',x:30,y:16},
+       {key:'unconscious',label:'潜在意識',sub:'心の奥にあるもの',x:30,y:84},
+       {key:'past',label:'過去',sub:'過ぎ去った流れ',x:11,y:50},
+       {key:'future',label:'未来',sub:'近づく流れ',x:49,y:50},
+       {key:'self',label:'自分の立場',sub:'あなた自身の姿勢',x:76,y:87},
+       {key:'surround',label:'周囲',sub:'周りの影響',x:76,y:63},
+       {key:'hope',label:'希望と不安',sub:'期待と心配',x:76,y:39},
+       {key:'outcome',label:'最終結果',sub:'行き着く先',x:76,y:15}]}
+};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+// 夜空のドット星
+(()=>{const box=$('stars');let s=7;const r=()=>{s=(s*16807)%2147483647;return s/2147483647};
+for(let i=0;i<90;i++){const d=document.createElement('div');d.className='pxstar';const z=r()<.18?4:3;
+d.style.cssText=`left:${r()*100}%;top:${r()*100}%;width:${z}px;height:${z}px;animation-delay:${(r()*2.4).toFixed(2)}s`;
+if(r()<.25)d.style.background='#e8b64c';else if(r()<.2)d.style.background='#6ecb86';box.appendChild(d)}})();
+// 日本時間・朝5時切り替え
+const day='@@day@@';
+$('date').textContent=day.replaceAll('-','/')+'　朝5時更新';
+/* シード決定的乱数:
+   本番はサーバー側で seed = 日付(朝5時切替) + ユーザーID + スプレッド + 質問ハッシュ から
+   山札の順序と正逆を決め、結果を履歴に保存して引き直しを防ぐ。
+  ではユーザーIDの代わりに 'guest' を使う。マゼマゼとシャッフル2回は
+   作法としての演出で、山札の並び自体は決定的。引くときは上から順に
+   スプレッドの決まった順番の位置へ配置する。 */
+function seededRng(seedStr){
+ let h=2166136261;for(const c of seedStr){h^=c.codePointAt(0);h=Math.imul(h,16777619)}
+ return()=>{h=Math.imul(h^h>>>15,2246822519);h^=h>>>13;return(h>>>0)/4294967296};
+}
+function buildDeck(rng){
+ const deck=CARDS.map(c=>({card:c,reversed:rng()<0.5}));
+ for(let i=deck.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}
+ return deck;
+}
+let spreadKey='three',deck=[],picked=[],flipped=0,phase='setup';
+let drawn=0,placed=0,shuffles=0,cutting=false,mazeDone=false;
+const spreadBtns={};
+for(const [k,s] of Object.entries(SPREADS)){
+ const b=document.createElement('button');b.className='spread-btn'+(k===spreadKey?' sel':'');
+ b.innerHTML=`<b>${s.label}</b><span>${s.desc}</span>`;
+ b.onclick=()=>{spreadKey=k;for(const [k2,b2] of Object.entries(spreadBtns))b2.classList.toggle('sel',k2===k)};
+ spreadBtns[k]=b;$('spreads').appendChild(b);
+}
+function sparkleAt(x,y,n=22){
+ if(reduced)return;
+ const colors=['#e8b64c','#6ecb86','#f4f1e9','#ffd97a'];
+ for(let i=0;i<n;i++){const s=document.createElement('div');s.className='spark';
+  const ang=Math.random()*Math.PI*2,dist=70+Math.random()*130,size=5+Math.floor(Math.random()*4)*2;
+  s.style.setProperty('--dx',Math.cos(ang)*dist+'px');s.style.setProperty('--dy',(Math.sin(ang)*dist-36)+'px');
+  s.style.cssText+=`left:${x}px;top:${y}px;width:${size}px;height:${size}px;background:${colors[i%4]};clip-path:polygon(50% 0,63% 37%,100% 50%,63% 63%,50% 100%,37% 63%,0 50%,37% 37%)`;
+  document.body.appendChild(s);setTimeout(()=>s.remove(),1000);}
+}
+function setStatus(t){$('status').textContent=t}
+function start(){
+ const q=$('question').value.trim();
+ const rng=seededRng(`tarot-full:${day}:@@user@@:${spreadKey}:${q}`);
+ deck=buildDeck(rng);if(spreadKey==='one')deck[0]={card:CARDS[@@card@@],reversed:@@reverse@@};picked=[];flipped=0;drawn=0;placed=0;shuffles=0;cutting=false;mazeDone=false;
+ phase='maze';
+ $('setup').classList.add('hidden');$('reading').style.display='none';$('reading').innerHTML='';
+ $('controls').classList.add('hidden');$('deckArea').style.display='none';$('stage').style.display='none';
+ $('againBtn').classList.remove('hidden');
+ setStatus('');
+ showMaze(q);
+}
+/* ---- 右回しマゼマゼ ---- */
+const MAZE_TARGET=Math.PI*5; // 時計回り2.5周で完了
+let mazeCards=[],mazeAngle=0,mazeLastAng=null,mazePointer=null;
+function showMaze(q){
+ $('mazeWrap').style.display='block';
+ $('mazeQuestion').textContent=q?`「${q}」`:'占いたいことを思い浮かべてください';
+ $('mazeMeter').style.width='0%';$('mazePct').textContent='混ぜ具合 0%';
+ mazeAngle=0;mazeLastAng=null;mazePointer=null;
+ const area=$('mazeArea');
+ area.querySelectorAll('.mazecard').forEach(e=>e.remove());
+ mazeCards=[];
+ const W=area.clientWidth,H=area.clientHeight,cw=innerWidth<=560?52:64,ch=cw*210/120;
+ for(let i=0;i<22;i++){
+  const el=document.createElement('div');el.className='mazecard';
+  el.innerHTML='<img src="@@img22@@" alt="">';
+  // テーブル上に散らばらせる（楕円内）
+  const a=Math.random()*Math.PI*2,r=Math.sqrt(Math.random())*0.78;
+  const c={el,x:W/2+Math.cos(a)*r*(W/2-cw*0.7),y:H/2+Math.sin(a)*r*(H/2-ch*0.7),
+   rot:Math.random()*360,f:0.55+Math.random()*0.7};
+  mazeCards.push(c);area.appendChild(el);drawMazeCard(c);
+ }
+ $('mazeWrap').scrollIntoView({behavior:reduced?'auto':'smooth',block:'start'});
+}
+function drawMazeCard(c){
+ const cw=c.el.offsetWidth||64,ch=cw*210/120;
+ c.el.style.transform=`translate(${c.x-cw/2}px,${c.y-ch/2}px) rotate(${c.rot}deg)`;
+}
+function mazeMove(clientX,clientY){
+ const area=$('mazeArea'),r=area.getBoundingClientRect();
+ const cx=r.left+r.width/2,cy=r.top+r.height/2;
+ const ang=Math.atan2(clientY-cy,clientX-cx);
+ if(mazeLastAng===null){mazeLastAng=ang;return}
+ let d=ang-mazeLastAng;
+ while(d>Math.PI)d-=Math.PI*2;
+ while(d<-Math.PI)d+=Math.PI*2;
+ mazeLastAng=ang;
+ if(Math.abs(d)<0.002)return;
+ const W=area.clientWidth,H=area.clientHeight;
+ for(const c of mazeCards){
+  // 指の回転に追従してカードも中心の周りを回る（カードごとに係数を変えて混ざる感じに）
+  const dx=c.x-W/2,dy=c.y-H/2,dd=d*0.45*c.f;
+  const cos=Math.cos(dd),sin=Math.sin(dd);
+  c.x=W/2+dx*cos-dy*sin+(Math.random()-0.5)*3;
+  c.y=H/2+dx*sin+dy*cos+(Math.random()-0.5)*3;
+  const cw=c.el.offsetWidth||64,ch=cw*210/120;
+  c.x=Math.max(cw*0.45,Math.min(W-cw*0.45,c.x));
+  c.y=Math.max(ch*0.45,Math.min(H-ch*0.45,c.y));
+  c.rot+=d*180/Math.PI*0.55*c.f+(Math.random()-0.5)*7;
+  drawMazeCard(c);
+ }
+ if(d>0){ // 右回り（時計回り）だけ進捗に数える
+  mazeAngle+=d;
+  const pct=Math.min(100,Math.round(mazeAngle/MAZE_TARGET*100));
+  $('mazeMeter').style.width=pct+'%';
+  $('mazePct').textContent='混ぜ具合 '+pct+'%';
+  if(mazeAngle>=MAZE_TARGET)finishMaze();
+ }
+}
+function finishMaze(){
+ if(phase!=='maze'||mazeDone)return;
+ mazeDone=true;phase='gather';
+ $('mazeMeter').style.width='100%';$('mazePct').textContent='混ぜ具合 100%';
+ setStatus('よく混ざりました。カードを集めます…');
+ const area=$('mazeArea'),W=area.clientWidth,H=area.clientHeight;
+ mazeCards.forEach((c,i)=>{
+  c.el.classList.add('gather');c.el.style.zIndex=i;
+  c.x=W/2+(i%3-1)*4;c.y=H/2-(i%4)*3;c.rot=(i%5-2)*2;
+  drawMazeCard(c);
+ });
+ const r=area.getBoundingClientRect();
+ setTimeout(()=>sparkleAt(r.left+r.width/2,r.top+r.height/2,20),reduced?0:500);
+ setTimeout(()=>{
+  $('mazeWrap').style.display='none';
+  showDeck('shuffle');
+ },reduced?200:950);
+}
+/* ---- 山札: シャッフル2回 → 上から引く ---- */
+function showDeck(next){
+ phase=next;
+ $('deckArea').style.display='block';
+ $('deckCount').textContent=deck.length-drawn;
+ if(next==='shuffle'){
+  $('deckLabel').textContent='山札をタップしてシャッフル（'+(shuffles+1)+'／2回目）';
+  setStatus('仕上げに、山札を2回切ってください');
+ }else{
+  updateDrawStatus();
+ }
+ $('deckArea').scrollIntoView({behavior:reduced?'auto':'smooth',block:'start'});
+}
+function doCut(){
+ if(phase!=='shuffle'||cutting)return;
+ cutting=true;
+ const pile=$('deckPile');
+ pile.classList.remove('cutting');void pile.offsetWidth;pile.classList.add('cutting');
+ shuffles++;
+ setTimeout(()=>{
+  pile.classList.remove('cutting');cutting=false;
+  if(shuffles>=2){
+   showStage();
+   showDeck('draw');
+  }else{
+   $('deckLabel').textContent='山札をタップしてシャッフル（'+(shuffles+1)+'／2回目）';
+   setStatus('もう1回、山札を切ってください');
+  }
+ },reduced?150:920);
+}
+function showStage(){
+ const s=SPREADS[spreadKey],stage=$('stage');
+ stage.className=spreadKey;stage.style.display='block';stage.innerHTML='';
+ const cw=Math.min(s.cw,innerWidth*(spreadKey==='celtic'?0.155:0.27));
+ s.pos.forEach((p,i)=>{
+  const slot=document.createElement('div');slot.className='slot';slot.id='slot'+i;
+  slot.style.left=p.x+'%';slot.style.top=p.y+'%';slot.style.zIndex=p.rot?5:2;
+  slot.innerHTML=`<div class=ph style="width:${cw}px;aspect-ratio:120/210">${i+1}</div>
+   <div class=poslabel>${p.label}<small>${p.sub}</small></div>`;
+  stage.appendChild(slot);});
+}
+function updateDrawStatus(){
+ const s=SPREADS[spreadKey],next=s.pos[drawn];
+ if(next){
+  $('deckLabel').textContent=`山札をタップして上から引く（${drawn+1}／${s.pos.length}枚目：${next.label}）`;
+  setStatus('一番上のカードから、決まった順番に並べていきます');
+ }
+}
+function drawTop(){
+ if(phase!=='draw')return;
+ const s=SPREADS[spreadKey];
+ if(drawn>=s.pos.length)return;
+ const posIdx=drawn++,pos=s.pos[posIdx],entry=deck[posIdx];
+ picked[posIdx]=entry;
+ $('deckCount').textContent=deck.length-drawn;
+ if(drawn>=s.pos.length)$('deckLabel').textContent='引き終わりました';
+ else updateDrawStatus();
+ const slot=$('slot'+posIdx),ph=slot.querySelector('.ph');
+ const cw=ph.offsetWidth;
+ const place=()=>{
+  ph.remove();
+  const tc=document.createElement('div');tc.className='tcard waiting';
+  tc.style.width=cw+'px';tc.style.aspectRatio='120/210';
+  if(pos.rot)tc.style.transform=`rotate(${pos.rot}deg)`;
+  tc.innerHTML=cardHTML(entry);
+  tc.onclick=()=>flip(posIdx);
+  slot.insertBefore(tc,slot.firstChild);
+  const r=tc.getBoundingClientRect();sparkleAt(r.left+r.width/2,r.top+r.height/2,14);
+  placed++;
+  if(placed>=s.pos.length){
+   phase='reveal';
+   document.querySelectorAll('.tcard').forEach(t=>t.classList.remove('waiting'));
+   $('controls').classList.remove('hidden');
+   $('deckArea').style.display='none';
+   setStatus('カードが揃いました。1枚ずつクリックしてめくってください');
+   $('stage').scrollIntoView({behavior:reduced?'auto':'smooth',block:'start'});
+  }
+ };
+ if(reduced){place();return}
+ const a=$('deckPile').getBoundingClientRect(),b=ph.getBoundingClientRect();
+ let done=false;const placeOnce=()=>{if(done)return;done=true;place()};
+ const fly=document.createElement('div');fly.className='flyer';
+ fly.style.cssText=`left:${a.left}px;top:${a.top}px;width:${a.width}px;height:${a.height}px`;
+ fly.innerHTML='<img src="@@img22@@" alt="">';
+ document.body.appendChild(fly);
+ fly.animate([
+  {left:a.left+'px',top:a.top+'px',width:a.width+'px',height:a.height+'px',transform:'rotate(0deg)'},
+  {left:(a.left+b.left)/2+'px',top:(Math.min(a.top,b.top)-60)+'px',width:((a.width+b.width)/2)+'px',height:((a.height+b.height)/2)+'px',transform:`rotate(${(pos.rot||0)/2}deg)`},
+  {left:b.left+'px',top:b.top+'px',width:b.width+'px',height:b.height+'px',transform:`rotate(${pos.rot||0}deg)`}
+ ],{duration:560,easing:'cubic-bezier(.3,.7,.3,1)'}).onfinish=()=>{fly.remove();placeOnce()};
+ setTimeout(()=>{fly.remove();placeOnce()},900);
+}
+function cardHTML(entry){
+ const c=entry.card;
+ return `<div class=inner>
+  <div class="face back"><img src="@@img22@@" alt=""></div>
+  <div class="face front${entry.reversed?' rev':''}"><img src="${c.img}" alt="${esc(c.name)}">
+   <div class=plate><div class=nm>${c.sym} ${esc(c.name)}</div>
+   <div class="pos ${entry.reversed?'rev':'up'}">${entry.reversed?'逆位置':'正位置'}</div></div></div></div>`;
+}
+function flip(i){
+ if(phase!=='reveal')return;
+ const tc=$('slot'+i).querySelector('.tcard');
+ if(!tc||tc.classList.contains('flipped'))return;
+ tc.classList.add('flipped');flipped++;
+ const r=tc.getBoundingClientRect();
+ setTimeout(()=>sparkleAt(r.left+r.width/2,r.top+r.height/2,18),reduced?0:430);
+ const total=SPREADS[spreadKey].pos.length;
+ if(flipped>=total){phase='done';setTimeout(showReading,reduced?60:750)}
+ else setStatus(`あと${total-flipped}枚。気になるカードからめくってください`);
+}
+function showReading(){
+ const s=SPREADS[spreadKey],q=$('question').value.trim();
+ const upCount=picked.filter(e=>!e.reversed).length;
+ const keyIdx=spreadKey==='celtic'?9:spreadKey==='three'?2:0;
+ const key=picked[keyIdx],keyM=key.reversed?key.card.rev:key.card.up;
+ let html=`<h2>🔮 リーディング${q?`「${esc(q)}」`:''}</h2>`;
+ picked.forEach((e,i)=>{
+  const p=s.pos[i],m=e.reversed?e.card.rev:e.card.up;
+  html+=`<article class=rcard style="animation-delay:${i*0.08}s">
+   <h3><span class=pl>${p.label}（${p.sub}）</span><br>${e.card.sym} ${esc(e.card.name)}<span class="badge ${e.reversed?'rev':'up'}">${e.reversed?'逆位置':'正位置'}</span></h3>
+   <p class=kw><b>キーワード</b>　${esc(m.kw)}</p><p>${esc(m.work)}</p>
+   <p class="act${e.reversed?' warn':''}"><b>${e.reversed?'⚠ ここに気をつけて':'💡 だから、こうするともっと良い'}</b><br>${esc(m.act)}</p></article>`;});
+ // 総合解釈（スプレッド別ロジック）
+ const firstRev=picked.findIndex(e=>e.reversed);
+ if(spreadKey==='one'){
+  // 1枚では「並び」前提の文を出さず、意味の要約＋今日の一手だけ
+  const e=picked[0];
+  html+=`<div id=summary><h3>✨ 今日のメッセージ</h3>
+   <p>今日のテーマは「${esc(keyM.kw)}」。${esc(keyM.work)}</p>
+   <p>今日の一手：${esc(keyM.act)}</p></div>`;
+ }else if(spreadKey==='three'){
+  const flow=picked.map((e,i)=>`${s.pos[i].label}は${e.card.sym}${esc(e.card.name)}（${e.reversed?'逆位置':'正位置'}）`).join('、');
+  const tone=upCount===3?'3枚とも正位置で、流れは素直に前向きです。'
+   :upCount===0?'3枚とも逆位置です。急がず、注意点から一つずつ片づけるのが近道です。'
+   :'正位置と逆位置が混ざる流れです。良い流れを活かしつつ、逆位置の注意点を押さえると安定します。';
+  const revNote=firstRev>=0?`<p>特に「${s.pos[firstRev].label}」の${esc(picked[firstRev].card.name)}（逆位置）からの注意——${esc(picked[firstRev].card.rev.act)}——を意識してみてください。</p>`:'';
+  html+=`<div id=summary><h3>✨ 総合解釈</h3>
+   <p>${flow}という流れです。${tone}</p>
+   <p>未来の${key.card.sym}${esc(key.card.name)}（${key.reversed?'逆位置':'正位置'}）が示すのは「${esc(keyM.kw)}」。${esc(keyM.work)}</p>
+   ${revNote}
+   <p>今日の一手：${esc(keyM.act)}</p></div>`;
+ }else{
+  const ratio=upCount/picked.length;
+  const tone=ratio>=0.7?'全体に追い風の強い並びです。流れに乗って進めるほど、結果もついてきます。'
+   :ratio>=0.4?'光と影が半々ほどの並びです。良い流れと注意点の両方を見ながら進むのが鍵になります。'
+   :'逆位置が多く、立ち止まって見直すサインが強い並びです。無理に進めるより、注意点への対処が先です。';
+  const revNote=firstRev>=0?`特に「${s.pos[firstRev].label}」の${picked[firstRev].card.name}（逆位置）からの注意——${picked[firstRev].card.rev.act}——を意識すると、並び全体が好転しやすくなります。`
+   :'逆位置は1枚もありませんでした。自信を持って進めてください。';
+  html+=`<div id=summary><h3>✨ 総合解釈</h3>
+   <p>${tone}正位置は${picked.length}枚中${upCount}枚でした。</p>
+   <p>キーカードは「${s.pos[keyIdx].label}」の${key.card.sym}${esc(key.card.name)}（${key.reversed?'逆位置':'正位置'}／${esc(keyM.kw)}）。${esc(keyM.work)}</p>
+   <p>${esc(revNote)}</p>
+   <p>今日の一手：${esc(keyM.act)}</p></div>`;
+ }
+ const rd=$('reading');rd.innerHTML=html;
+ parent.postMessage({type:'reading',text:spreadKey==='one'?'今日の1枚　'+key.card.name+'（'+(key.reversed?'逆位置':'正位置')+'）'+keyM.kw+'\n'+keyM.act:s.label+'　'+picked.map(e=>e.card.name+(e.reversed?'（逆）':'（正）')).join('・')+'\n'+keyM.act},'*');rd.style.display='block';
+ setStatus('リーディングが揃いました');
+ rd.scrollIntoView({behavior:reduced?'auto':'smooth',block:'start'});
+}
+$('startBtn').onclick=start;
+$('flipAllBtn').onclick=()=>{SPREADS[spreadKey].pos.forEach((_,i)=>setTimeout(()=>flip(i),reduced?0:i*260))};
+/* やり直しは右上の小さいボタン＋確認付き（連打エリアと重ならない） */
+$('againBtn').onclick=()=>{
+ const btn=$('againBtn'),label=btn.textContent;
+ if(!btn.dataset.check){
+  btn.dataset.check='yes';btn.textContent='もう一度押してやり直す';
+  setTimeout(()=>{delete btn.dataset.check;btn.textContent=label},3000);return;
+ }
+ delete btn.dataset.check;
+ parent.postMessage({type:'clear'},'*');
+ phase='setup';$('stage').style.display='none';$('deckArea').style.display='none';
+ $('mazeWrap').style.display='none';
+ $('reading').style.display='none';$('controls').classList.add('hidden');$('setup').classList.remove('hidden');
+ $('againBtn').classList.add('hidden');
+ setStatus('');$('setup').scrollIntoView({behavior:reduced?'auto':'smooth'})};
+/* マゼマゼ: 指・マウスのドラッグで右回りに混ぜる */
+(()=>{const area=$('mazeArea');
+ area.addEventListener('pointerdown',e=>{
+  if(phase!=='maze')return;
+  mazePointer=e.pointerId;mazeLastAng=null;
+  area.setPointerCapture(e.pointerId);
+  mazeMove(e.clientX,e.clientY);
+  e.preventDefault();
+ });
+ area.addEventListener('pointermove',e=>{
+  if(phase!=='maze'||mazePointer!==e.pointerId)return;
+  mazeMove(e.clientX,e.clientY);
+  e.preventDefault();
+ });
+ const end=e=>{if(mazePointer===e.pointerId){mazePointer=null;mazeLastAng=null}};
+ area.addEventListener('pointerup',end);
+ area.addEventListener('pointercancel',end);
+})();
+$('mazeSkip').onclick=()=>{if(phase==='maze')finishMaze()};
+/* 山札タップ: シャッフル2回 → 上から引く（連打しても順番どおり） */
+$('deckPile').onclick=()=>{
+ if(phase==='shuffle')doCut();
+ else if(phase==='draw')drawTop();
+};
+</script></body></html>

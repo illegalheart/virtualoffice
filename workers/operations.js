@@ -135,10 +135,11 @@ async function restoreVault(){
  await api('restore',{file,confirm:password,at,rev});location.reload()
 }
 function roomTools(){
- return '<div class=together>'+opBtn('📋 ホワイトボード','boardUI()')+opBtn('🎫 来客窓口','receptionUI()')+'</div>'
+ return '<div class=together>'+opBtn('📋 ホワイトボード','drawingUI()')+opBtn('🎫 来客窓口','receptionUI()')+'</div>'
 }
 function roomUpdate(m){
  if(m.room!==areaKey())return
+ if(m.type==='drawing'){receiveDrawing(m);return}
  if(m.type==='boardUpdate'&&box.open&&$('boardText')){
   if($('boardText').value!==$('boardText').defaultValue)$('boardWarn').hidden=false
   else opRun(()=>boardUI(true))
@@ -154,7 +155,7 @@ async function boardUI(auto=false){
  '<p id=boardWarn hidden class=warn>他の参加者が更新しました。下書きをコピーしてから最新版を開いてください。</p>'+
  '<textarea maxlength=6000 rows=10 id=boardText placeholder="共同メモ（6000文字まで）">'+esc(v.body)+'</textarea></div>'+
  '<div class=row>'+opBtn('共有保存','saveBoard('+v.version+',false)',true)+opBtn('議事録として保存','saveBoard('+v.version+',true)')+opBtn('最新版を開く','boardUI()')+'</div>'+
- '<b>議事録 ・ 最新30件</b>'+opEntries(v.minutes,x=>'<details><summary>'+opTime(x.at)+'　'+colleague(x.author)+'</summary><pre>'+esc(x.body)+'</pre></details>'),'openArea()')
+ '<b>議事録 ・ 最新30件</b>'+opEntries(v.minutes,x=>'<details><summary>'+opTime(x.at)+'　'+colleague(x.author)+'</summary><pre>'+esc(x.body)+'</pre></details>'),'drawingUI()')
 }
 async function saveBoard(version,archive){
  const room=$('boardRoom').dataset.room

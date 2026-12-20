@@ -10,6 +10,8 @@ workers/**
 !workers/*.js
 !workers/*.css
 !workers/visitor.html
+!workers/fortune/
+!workers/fortune/**
 !workers/desktop-regions.json
 !workers/worker/
 workers/worker/**

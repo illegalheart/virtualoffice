@@ -158,6 +158,7 @@ async function toggleWatch(to,enable){
 }
 let announcedWait,announcedFor
 function checkWatch(){
+ if(!$('fortuneBtn'))$('tools').insertAdjacentHTML('beforeend','<button id=fortuneBtn onclick="opRun(()=>fortuneUI())">✦ 占い</button>')
  if(!$('waitingBtn'))$('tools').insertAdjacentHTML('beforeend','<button id=waitingBtn onclick="watchList()"></button>')
  const localKey='wait-notices-'+uid
  if(announcedFor!==uid){

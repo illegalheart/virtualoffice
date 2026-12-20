@@ -184,6 +184,8 @@ export class Office {
       "events(id INTEGER PRIMARY KEY,actor INTEGER,detail TEXT,at INTEGER)",
       "device(sid TEXT PRIMARY KEY,ref TEXT UNIQUE,agent TEXT,last INTEGER)",
       "tickets(id INTEGER PRIMARY KEY,code TEXT UNIQUE,issuer INTEGER,g INTEGER,exp INTEGER,issued INTEGER,uses INTEGER,quota INTEGER)",
+      "drawing(room TEXT,k TEXT,body TEXT,revision INTEGER,author INTEGER,PRIMARY KEY(room,k))",
+      "fortunes(uid INTEGER PRIMARY KEY,sign INTEGER,history TEXT)",
       "boards(room TEXT PRIMARY KEY,body TEXT,version INTEGER,author INTEGER,at INTEGER)",
       "minutes(id INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT,body TEXT,author INTEGER,at INTEGER)",
       "visits(id INTEGER PRIMARY KEY AUTOINCREMENT,issuer INTEGER,room TEXT,label TEXT,exp INTEGER,pass TEXT UNIQUE,client TEXT UNIQUE,revoked INTEGER)",
@@ -337,13 +339,69 @@ export class Office {
   meetingRoom(uid,room){
     check(this.roomExists(room)&&room.includes(":m")&&this.locationKey(this.data.people[uid])===room,"会議室に入ってください");
   }
-  signalRoom(room,type){
+  signalRoom(room,type,extra={}){
     for(const ws of this.ctx.getWebSockets()){
       const a=ws.deserializeAttachment();
       if(a?.exp>Date.now()&&this.locationKey(this.data.people[a.uid])===room)
-        try{ws.send(JSON.stringify({type,room}))}catch{}
+        try{ws.send(JSON.stringify({type,room,...extra}))}catch{}
     }
   }
+  fortune(uid,b){
+    const day=new Date(Date.now()+14400000).toISOString().slice(0,10);
+    let h=2166136261;
+    for(const c of day+"-"+uid)h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;
+    if(b.mode==="daily"||b.mode==="spread"){
+      check(["tarot","classic","business"].includes(b.theme));
+      this.throttle("deck"+uid,30,60000);
+      return {day,card:h%22,reverse:!!((h>>>12)&1),html:ASSETS.tarotTemplates[b.mode],images:ASSETS.tarotArt[b.theme]};
+    }
+    const row=this.one("SELECT * FROM fortunes WHERE uid=?",uid);
+    let sign=row?.sign??0,history=JSON.parse(row?.history||"[]");
+    if(b.sign!==undefined||b.result!==undefined||b.clear===true){
+      this.throttle("reading"+uid,60,60000);
+      if(b.sign!==undefined)sign=num(b.sign,12);
+      if(b.clear===true)history=[];
+      if(b.result!==undefined){
+        const result=str(b.result,500);
+        check(result&&b.day===day,"日付が変わりました。占いを開き直してください");
+        history=[{day,result},...history.filter(item=>item.day!==day||item.result!==result)].slice(0,20);
+      }
+      this.run("INSERT OR REPLACE INTO fortunes VALUES(?,?,?)",uid,sign,JSON.stringify(history));
+    }
+    return {day,sign,history,zodiac:ASSETS.zodiac};
+  }
+  drawing(uid,b){
+    const room=b.room;
+    this.meetingRoom(uid,room);
+    if(!b.change)return {items:this.all("SELECT k,body,revision,author FROM drawing WHERE room=? ORDER BY rowid",room).map(r=>({...r,body:JSON.parse(r.body)}))};
+    this.throttle("ink"+uid,200,60000);
+    const {k,revision,body}=b.change;
+    check(typeof k==="string"&&/^[a-z0-9-]{12,48}$/.test(k));
+    const old=this.one("SELECT revision,author FROM drawing WHERE room=? AND k=?",room,k);
+    check((old?.revision||0)===revision,"他の人が変更しました。最新の内容を確認してください");
+    const item={k,revision:revision+1,author:old?.author??uid,body:null};
+    if(body===null){
+      check(old);
+      this.run("DELETE FROM drawing WHERE room=? AND k=?",room,k);
+    }else{
+      const {type,color}=body;
+      const n=(v,max)=>num(v,max+1);
+      check(["pen","note","text"].includes(type));
+      const clean={type,color:n(color,4)};
+      if(type==="pen"){
+        check(Array.isArray(body.points)&&body.points.length>=2&&body.points.length<=800&&body.points.length%2===0);
+        clean.points=body.points.map((v,i)=>n(v,i%2?600:1000));
+      }else{
+        clean.x=n(body.x,800);clean.y=n(body.y,460);clean.text=str(body.text,120);check(clean.text);
+      }
+      if(!old)check(this.one("SELECT count(*) n FROM drawing WHERE room=?",room).n<500,"ボードがいっぱいです。不要な項目を消してください");
+      item.body=clean;
+      this.run("INSERT INTO drawing VALUES(?,?,?,?,?) ON CONFLICT(room,k) DO UPDATE SET body=excluded.body,revision=excluded.revision",room,k,JSON.stringify(clean),item.revision,item.author);
+    }
+    this.signalRoom(room,"drawing",{item});
+    return {item};
+  }
+
   board(uid,b){
     const room=b.room,now=Date.now();
     this.meetingRoom(uid,room);
@@ -408,7 +466,7 @@ export class Office {
     const bytes=s=>Uint8Array.from(atob(s.replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0));
     const key=await crypto.subtle.importKey("raw",bytes(this.one("SELECT k FROM vault").k),"AES-GCM",false,["encrypt","decrypt"]);
     guard();
-    const tables=["messages","group_chat","desk_notes","boards","minutes","pin_details"];
+    const tables=["messages","group_chat","desk_notes","boards","minutes","pin_details","drawing"];
     const d=this.data,ids=this.all("SELECT id,email FROM auth ORDER BY id");
     if(b.op==="backup"){
       const data={names:d.names,themes:d.themes,sizes:d.sizes,posts:d.posts,people:d.people.map(({id,name,g,seat})=>({id,name,g,seat}))};
@@ -431,6 +489,7 @@ export class Office {
     const next={...snap.data,rev:b.rev+1,people:cur.people.map((p,i)=>({...p,...snap.data.people[i],spot:"",mode:-1}))};
     this.ctx.storage.transactionSync(()=>{
       for(const t of tables){
+        if(t==="drawing"&&!snap[t])continue;
         this.run("DELETE FROM "+t);
         if(t==="pin_details"&&!snap[t]){
           this.run("INSERT INTO pin_details SELECT id,src,dst,0,0,NULL,0,at FROM desk_notes");
@@ -1910,6 +1969,8 @@ export class Office {
       }
       if(["mailSettings","mailSave","mailConfirm","mailOff","mailPause"].includes(op))return json(await this.mailSettings(uid,sid,b));
       if(op==="devices")return json(this.devicePanel(uid,sid,b));
+      if(op==="fortune")return json(this.fortune(uid,b));
+      if(op==="drawing")return json(this.drawing(uid,b));
       if(op==="board")return json(this.board(uid,b));
       if(op==="visitorChat")return json(this.reception(uid,b));
       if(op==="roomGuests"){
