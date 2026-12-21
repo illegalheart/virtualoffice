@@ -1,10 +1,11 @@
 // Keep destinations on the notification itself, even if selection changes.
-function toast(text,open,label){
+function toast(text,open,label,thread,id){
  const host=$('toast')
  host.hidden=false
  host.setAttribute('aria-live','polite')
  const item=document.createElement(open?'button':'span')
  item.textContent=text
+ if(thread)item.readAlert={thread,id,dismiss}
  let timeout
  function dismiss(){
   clearTimeout(timeout)
@@ -63,29 +64,107 @@ function setupAccountTools(){
  tools.append(account,bell,document.getElementById('manage'))
 }
 setupAccountTools()
-function unreadMessages(){
+// Only the authenticated viewer receives these cursors. Merge monotonically
+// so a delayed snapshot cannot resurrect a badge on a second device.
+const localReads=new Map()
+let readTimer,readSending=false
+function readPosition(thread){
+ return Math.max(data.readThrough?.[thread]||0,localReads.get(uid+':'+thread)||0)
+}
+function rememberRead(thread,id){
+ if(id>readPosition(thread))localReads.set(uid+':'+thread,id)
+}
+function markGroup(group){
+ const last=groupItems().findLast(m=>m.src!==uid)
+ if(last)saveLocalRead('g'+group,last.id,chatKey()+'-read-'+uid)
+}
+function saveLocalRead(thread,id,key){
+ if(id<=readPosition(thread))return
+ rememberRead(thread,id)
+ localStorage.setItem(key,String(id))
+}
+function pendingReads(){
+ const pending={}
+ for(const [key,id] of localReads){
+  if(!key.startsWith(uid+':'))continue
+  const thread=key.split(':')[1]
+  if(thread.startsWith('g')&&thread!=='g'+me().g)continue
+  if(id<=(data.readThrough?.[thread]||0))continue
+  if(thread.startsWith('g')&&!groupItems().some(m=>m.id===id))continue
+  pending[thread]=id
+  if(Object.keys(pending).length>=101)break
+ }
+ return pending
+}
+async function pushReads(){
+ readTimer=null
+ if(readSending||!data?.people)return
+ const marks=pendingReads()
+ if(!Object.keys(marks).length)return
+ readSending=true
+ let retry=false
+ try{
+  const r=await api('markRead',{marks})
+  mergeReads(r.readThrough)
+ }catch{retry=true}
+ finally{
+  readSending=false
+  if(Object.keys(pendingReads()).length)readTimer=setTimeout(pushReads,retry?15000:500)
+ }
+}
+function mergeReads(marks){
+ for(const [thread,id] of Object.entries(marks||{})){
+  const key=uid+':'+thread
+  localReads.set(key,Math.max(localReads.get(key)||0,id))
+ }
+ data.readThrough={...data.readThrough,...marks}
+}
+function syncReads(){
+ mergeReads(data.readThrough)
+ // Import the old browser-only markers, bounded by actual incoming messages.
  const seen=Number(localStorage.getItem('dotRead'+uid)||0)
- const direct=data.messages.filter(m=>m.dst===uid&&m.id>seen&&m.id>Number(localStorage.getItem('dotReadFrom:'+uid+':'+m.src)||0))
- const read=Number(localStorage.getItem(chatKey()+'-read-'+uid)||0)
- const group=groupItems().filter(m=>m.src!==uid&&m.id>read)
+ const senders=new Map()
+ for(const m of data.messages){
+  if(m.dst!==uid)continue
+  if(!senders.has(m.src))senders.set(m.src,Math.max(seen,Number(localStorage.getItem('dotReadFrom:'+uid+':'+m.src)||0)))
+  if(m.id<=senders.get(m.src))rememberRead('d'+m.src,m.id)
+ }
+ const old=Number(localStorage.getItem(chatKey()+'-read-'+uid)||0)
+ const last=groupItems().findLast(m=>m.src!==uid&&m.id<=old)
+ if(last)rememberRead('g'+me().g,last.id)
+ if(!readTimer&&!readSending&&Object.keys(pendingReads()).length)readTimer=setTimeout(pushReads,120)
+}
+function unreadMessages(){
+ const direct=data.messages.filter(m=>m.dst===uid&&m.id>readPosition('d'+m.src))
+ const group=groupItems().filter(m=>m.src!==uid&&m.id>readPosition('g'+me().g))
  return {direct,group}
 }
 function refreshUnread(){
+ syncReads()
  const {direct,group}=unreadMessages()
+ for(const el of Array.from($('toast').children)){
+  const a=el.readAlert
+  if(a&&readPosition(a.thread)>=a.id)a.dismiss()
+ }
  checkChimes(direct,group)
  const count=direct.length+group.length,bell=$('unreadBell')
  $('inbox').textContent='受信箱'+(direct.length?' ●':'')
  if(box.open&&$('mailList'))renderMail()
+ if(box.open&&$('unreadList'))renderUnread()
  bell.hidden=!count
  bell.lastElementChild.textContent=count>99?'99+':count
  bell.title='未読メッセージ '+count+'件'
  bell.setAttribute('aria-label',bell.title+'を開く')
 }
 function openUnread(){
+ modal('未読メッセージ','<div id=unreadList></div>')
+ renderUnread()
+}
+function renderUnread(){
  const {direct,group}=unreadMessages()
  const items=direct.map(m=>'<button class="wide mail" onclick="openDirect('+m.src+','+m.id+')">'+message(m)+'</button>')
  if(group.length)items.push('<button class="wide mail" onclick="openGroupPost('+me().g+','+group.at(-1).id+')">グループチャット　'+esc(groups[me().g])+'（'+group.length+'件）</button>')
- modal('未読メッセージ',items.reverse().join('')||'未読はありません')
+ $('unreadList').innerHTML=items.reverse().join('')||'未読はありません'
 }
 window.addEventListener('storage',e=>{
  if(data?.people && (e.key?.startsWith('dotRead')||e.key===chatKey()+'-read-'+uid))refreshUnread()
@@ -98,7 +177,7 @@ document.addEventListener('visibilitychange',()=>{
 function markConversation(sender){
  if(document.hidden)return
  const last=data.messages.findLast(m=>m.dst===uid&&m.src===sender)
- if(last)localStorage.setItem('dotReadFrom:'+uid+':'+sender,last.id)
+ if(last)saveLocalRead('d'+sender,last.id,'dotReadFrom:'+uid+':'+sender)
  refreshUnread()
 }
 

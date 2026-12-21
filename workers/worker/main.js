@@ -103,6 +103,7 @@ export class Office {
     this.chatTokens = new Map();
     this.lastCleanup = 0;
     this.history = new Map();
+    this.readCache = new Map();
     // OAuth設定 (Worker secret から。元 config.json 相当)
     const cfg = {};
     for (const p of Object.keys(providers)) {
@@ -186,6 +187,7 @@ export class Office {
       "tickets(id INTEGER PRIMARY KEY,code TEXT UNIQUE,issuer INTEGER,g INTEGER,exp INTEGER,issued INTEGER,uses INTEGER,quota INTEGER)",
       "ink_epoch(room TEXT PRIMARY KEY, token TEXT)",
       "drawing(room TEXT,k TEXT,body TEXT,revision INTEGER,author INTEGER,PRIMARY KEY(room,k))",
+      "read_positions(uid INTEGER,thread TEXT,last_id INTEGER NOT NULL,PRIMARY KEY(uid,thread))",
       "fortunes(uid INTEGER PRIMARY KEY,history TEXT)",
       "boards(room TEXT PRIMARY KEY,body TEXT,version INTEGER,author INTEGER,at INTEGER)",
       "minutes(id INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT,body TEXT,author INTEGER,at INTEGER)",
@@ -534,7 +536,7 @@ export class Office {
       this.run("DELETE FROM mail_challenge");
       this.record(uid,"復元 ・ "+new Date(snap.at).toISOString());
     });
-    this.data=next;this.history.clear();this.meetings.clear();this.broadcast();
+    this.data=next;this.history.clear();this.readCache.clear();this.meetings.clear();this.broadcast();
     return {ok:true};
   }
   async accountToday(){
@@ -886,6 +888,40 @@ export class Office {
     }));
   }
 
+  readThrough(uid){
+    if(!this.readCache.has(uid)){
+      if(this.readCache.size>=128)this.readCache.delete(this.readCache.keys().next().value);
+      const rows=this.all("SELECT thread,last_id FROM read_positions WHERE uid=?",uid);
+      this.readCache.set(uid,Object.fromEntries(rows.map(r=>[r.thread,r.last_id])));
+    }
+    return this.readCache.get(uid);
+  }
+  markRead(uid,marks){
+    check(marks && typeof marks==="object" && !Array.isArray(marks));
+    const entries=Object.entries(marks),before=this.readThrough(uid);
+    check(entries.length>0&&entries.length<=101);
+    this.throttle("markRead"+uid,180,60000);
+    const changes=[];
+    for(const [thread,id] of entries){
+      check(/^[dg](0|[1-9][0-9]{0,8})$/.test(thread)&&Number.isSafeInteger(id)&&id>0);
+      if(id<=(before[thread]||0))continue;
+      const target=Number(thread.slice(1));
+      if(thread[0]==="g"){
+        check(target===this.data.people[uid].g);
+        check(this.one("SELECT id FROM group_chat WHERE id=? AND g=? AND src<>?",id,target,uid));
+      }else check(this.one("SELECT id FROM messages WHERE id=? AND src=? AND dst=?",id,target,uid));
+      changes.push([thread,id]);
+    }
+    if(changes.length){
+      this.ctx.storage.transactionSync(()=>{
+        for(const [thread,id] of changes)this.run("INSERT INTO read_positions VALUES(?,?,?) ON CONFLICT(uid,thread) DO UPDATE SET last_id=MAX(last_id,excluded.last_id)",uid,thread,id);
+      });
+      this.readCache.set(uid,{...before,...Object.fromEntries(changes)});
+      this.broadcast(viewer=>viewer===uid);
+    }
+    return {readThrough:this.readThrough(uid)};
+  }
+
   stateFor(uid, presence, directory) {
     const now = Date.now(), cur = this.data, me = cur.people[uid];
     const roles = directory || new Map(this.all("SELECT * FROM office_roles").map(r => [r.uid, r.role]));
@@ -907,7 +943,7 @@ export class Office {
       teamScope:this.scope(uid),
       ...this.collaborationState(uid),
       uid, people, dmReady: this.chatTokens.get(uid)?.exp > now, suggest: me.suggest,
-      groupMessages, names: cur.names, themes: cur.themes, sizes: cur.sizes || cur.names.map(() => 1),
+      readThrough:this.readThrough(uid),groupMessages, names: cur.names, themes: cur.themes, sizes: cur.sizes || cur.names.map(() => 1),
       posts: cur.posts.filter((pp) => manager || pp.g < 0 || pp.g === me.g),
       rev: cur.rev || 0, messages,
       links: this.all("SELECT provider FROM links WHERE id=?", uid).map((y) => y.provider),
@@ -1994,6 +2030,7 @@ export class Office {
         return json(await this.relaySettings(uid,sid,b,origin,headers));
       }
       if(["mailSettings","mailSave","mailConfirm","mailOff","mailPause"].includes(op))return json(await this.mailSettings(uid,sid,b));
+      if(op==="markRead")return json(this.markRead(uid,b.marks));
       if(op==="devices")return json(this.devicePanel(uid,sid,b));
       if(op==="fortune")return json(this.fortune(uid,b));
       if(op==="drawing")return json(this.drawing(uid,b));
