@@ -185,6 +185,7 @@ export class Office {
       "events(id INTEGER PRIMARY KEY,actor INTEGER,detail TEXT,at INTEGER)",
       "device(sid TEXT PRIMARY KEY,ref TEXT UNIQUE,agent TEXT,last INTEGER)",
       "tickets(id INTEGER PRIMARY KEY,code TEXT UNIQUE,issuer INTEGER,g INTEGER,exp INTEGER,issued INTEGER,uses INTEGER,quota INTEGER)",
+      "board_images(k TEXT PRIMARY KEY,content TEXT)",
       "meeting_chat(id INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT,author INTEGER,body TEXT,at INTEGER,audience TEXT)",
       "ink_epoch(room TEXT PRIMARY KEY, token TEXT)",
       "drawing(room TEXT,k TEXT,body TEXT,revision INTEGER,author INTEGER,PRIMARY KEY(room,k))",
@@ -344,10 +345,49 @@ export class Office {
   meetingRoom(uid,room){
     check(this.roomExists(room)&&room.includes(":m")&&this.locationKey(this.data.people[uid])===room,"会議室に入ってください");
   }
+  liveShare(o){
+    const d=this.data,lock=d.roomLocks?.[o.room],target=d.people[o.dst];
+    return o.active&&o.exp>Date.now()&&this.roomExists(o.room)&&target&&!target.deleted&&!target.suspended&&
+      (!lock||lock.owner===o.src)&&this.locationKey(d.people[o.src])===o.room;
+  }
+  roomAccess(uid,room,kind){
+    if(!this.roomExists(room)||!room.includes(":m"))return false;
+    if(this.locationKey(this.data.people[uid])===room)return true;
+    return (this.data.offers||[]).some(o=>o.dst===uid&&o.room===room&&this.liveShare(o)&&
+      (kind==="chat"?o.chat:kind==="edit"?o.active==="edit":kind==="view"&&o.active!=="chat"));
+  }
+  boardImage(uid,b){
+    const id=num(b.id,Number.MAX_SAFE_INTEGER);
+    const row=this.one("SELECT i.content FROM board_images i JOIN messages m ON m.kind='image:'||i.k WHERE m.id=? AND m.deleted=0 AND (m.src=? OR m.dst=?)",id,uid,uid);
+    check(row,"画像を開けません");
+    return {png:row.content};
+  }
+  shareCopy(uid,room,targets,b){
+    const now=Date.now(),image=b.share==="image";
+    let kind="forward",text,content;
+    if(image){
+      this.throttle("boardCopy"+uid,6,60000);
+      content=str(b.png,900000);
+      check(content.startsWith("iVBORw0KGgoAAAANSUhEUgAABOIAAALu")&&/^[A-Za-z0-9+/]+={0,2}$/.test(content),"PNG画像を確認してください");
+      kind="image:"+token();text="📋 ホワイトボードの画像";
+    }else{
+      const m=this.one("SELECT * FROM meeting_chat WHERE room=? AND id=?",room,num(b.message,Number.MAX_SAFE_INTEGER));
+      check(m&&JSON.parse(m.audience).includes(uid),"転送できる発言ではありません");
+      text="【会議室から転送】"+(this.data.people[m.author]?.name||"メンバー")+"\n"+m.body;
+    }
+    this.ctx.storage.transactionSync(()=>{
+      if(image)this.run("INSERT INTO board_images VALUES(?,?)",kind.slice(6),content);
+      for(const y of targets)this.run("INSERT INTO messages(src,dst,kind,body,t) VALUES(?,?,?,?,?)",uid,y.id,kind,text,now);
+    });
+    this.history.delete("dm:"+uid);
+    for(const y of targets){this.history.delete("dm:"+y.id);this.enqueueMail(y.id,4)}
+    return id=>id===uid||targets.some(y=>y.id===id);
+  }
+
   signalRoom(room,type,extra={}){
     for(const ws of this.ctx.getWebSockets()){
       const a=ws.deserializeAttachment();
-      if(a?.exp>Date.now()&&this.locationKey(this.data.people[a.uid])===room)
+      if(a?.exp>Date.now()&&this.roomAccess(a.uid,room,type==="drawing"?"view":type==="meetingChat"?"chat":"inside"))
         try{ws.send(JSON.stringify({type,room,...extra}))}catch{}
     }
   }
@@ -406,17 +446,19 @@ export class Office {
   }
   meetingChat(uid,b){
     const room=b.room;
-    this.meetingRoom(uid,room);
+    check(this.roomAccess(uid,room,"chat"),"チャット共有が終了しました");
+    const inside=this.locationKey(this.data.people[uid])===room;
+    const grants=(this.data.offers||[]).filter(o=>o.room===room&&o.chat&&this.liveShare(o));
     if(b.body===undefined){
       const messages=this.all("SELECT * FROM meeting_chat WHERE room=? ORDER BY id DESC LIMIT 100",room)
-        .filter(row=>JSON.parse(row.audience).includes(uid))
+        .filter(row=>JSON.parse(row.audience).includes(uid)&&(inside||grants.some(o=>o.dst===uid&&row.id>o.after)))
         .map(({id,author,body,at})=>({id,author,body,at})).reverse();
       return {messages};
     }
     const body=str(b.body,500),at=Date.now();
     check(body,"メッセージを入力してください");
     this.throttle("meetingChat"+uid,30,60000);
-    const audience=this.data.people.filter(p=>this.locationKey(p)===room).map(p=>p.id);
+    const audience=this.data.people.filter(p=>this.locationKey(p)===room||grants.some(o=>o.dst===p.id)).map(p=>p.id);
     this.run("INSERT INTO meeting_chat(room,author,body,at,audience) VALUES(?,?,?,?,?)",room,uid,body,at,JSON.stringify(audience));
     const {id}=this.one("SELECT id FROM meeting_chat WHERE room=? ORDER BY id DESC LIMIT 1",room);
     this.run("DELETE FROM meeting_chat WHERE room=? AND id < (SELECT id FROM meeting_chat WHERE room=? ORDER BY id DESC LIMIT 1 OFFSET 99)",room,room);
@@ -427,7 +469,7 @@ export class Office {
 
   drawing(uid,b){
     const room=b.room;
-    this.meetingRoom(uid,room);
+    check(this.roomAccess(uid,room,b.replace!==undefined?"inside":b.change||b.edits!==undefined?"edit":"view"),"この操作の権限がないか共有が終了しました");
     const epoch=this.one("SELECT token FROM ink_epoch WHERE room=?",room)?.token||"";
     const conflict="ボードが更新されました。最新の内容を確認してください";
     if(b.replace!==undefined){
@@ -563,7 +605,7 @@ export class Office {
     const bytes=s=>Uint8Array.from(atob(s.replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0));
     const key=await crypto.subtle.importKey("raw",bytes(this.one("SELECT k FROM vault").k),"AES-GCM",false,["encrypt","decrypt"]);
     guard();
-    const tables=["messages","group_chat","desk_notes","boards","minutes","pin_details","drawing"];
+    const tables=["messages","group_chat","desk_notes","boards","minutes","pin_details","drawing","board_images"];
     const d=this.data,ids=this.all("SELECT id,email FROM auth ORDER BY id");
     if(b.op==="backup"){
       const data={names:d.names,themes:d.themes,sizes:d.sizes,posts:d.posts,people:d.people.map(({id,name,g,seat})=>({id,name,g,seat}))};
@@ -587,6 +629,7 @@ export class Office {
     this.ctx.storage.transactionSync(()=>{
       for(const t of tables){
         if(t==="drawing"&&!snap[t])continue;
+        if(t==="board_images"&&!snap[t]){this.run("DELETE FROM board_images");continue;}
         this.run("DELETE FROM "+t);
         if(t==="pin_details"&&!snap[t]){
           this.run("INSERT INTO pin_details SELECT id,src,dst,0,0,NULL,0,at FROM desk_notes");
@@ -1577,7 +1620,9 @@ export class Office {
   collaborationState(uid){
     const locks={};
     for(const [key,l] of Object.entries(this.data.roomLocks||{}))locks[key]={owner:l.owner,inside:l.inside.includes(uid)};
-    return {locks,offers:(this.data.offers||[]).filter(o=>(o.src===uid||o.dst===uid)&&o.exp>Date.now()),
+    const here=this.locationKey(this.data.people[uid]);
+    const viewers=(this.data.offers||[]).filter(o=>o.room===here&&this.liveShare(o)).map(({dst,active,exp,chat})=>({dst,active,exp,chat}));
+    return {locks,viewers,offers:(this.data.offers||[]).filter(o=>(o.src===uid||o.dst===uid)&&o.exp>Date.now()),
       waiting:this.all("SELECT target,expires,ready FROM waiting WHERE uid=? AND expires>?",uid,Date.now()).filter(w=>this.data.people[w.target]?.allowWatch),
       phrases:JSON.parse(this.one("SELECT items FROM phrases WHERE uid=?",uid)?.items||"[]"),
       pins:this.all("SELECT p.*,n.body FROM desk_notes n JOIN pin_details p ON p.id=n.id WHERE n.dst=? ORDER BY p.priority DESC,p.id DESC",uid)};
@@ -1642,7 +1687,24 @@ export class Office {
       d.offers=d.offers.filter(o=>!(o.src===src&&o.dst===dst&&o.request===request));
       d.offers.push({id:token(),src,dst,request,room,exp:now+600000});
     };
-    if(action==="lock"){
+    if(action==="share"){
+      this.meetingRoom(uid,room);
+      check(!lock||lock.owner===uid,"施錠者だけが共有できます");
+      check(Array.isArray(b.targets)&&b.targets.length&&b.targets.length<=40&&new Set(b.targets).size===b.targets.length);
+      const targets=b.targets.map(peer);
+      if(["image","forward"].includes(b.share))return this.shareCopy(uid,room,targets,b);
+      check(["join","view","edit","chat"].includes(b.share)&&[10,30,60].includes(b.minutes));
+      const note=str(b.note||"",120);
+      check(targets.every(y=>this.locationKey(y)!==room),"すでに入室した人を外してください");
+      for(const y of targets){
+        d.offers=d.offers.filter(o=>!(o.share&&o.room===room&&o.dst===y.id&&o.src===uid));
+        d.offers.push({id:token(),src:uid,dst:y.id,room,share:b.share,note,chat:b.share==="chat"||(["view","edit"].includes(b.share)&&b.chat===true),exp:now+b.minutes*60000});
+      }
+    }else if(action==="remote"){
+      check(offer?.share&&!offer.active&&offer.dst===uid&&(!lock||lock.owner===offer.src),"招待が終了しました");
+      offer.active=offer.share==="join"?"view":offer.share;
+      offer.after=this.one("SELECT max(id) n FROM meeting_chat WHERE room=?",room)?.n||0;
+    }else if(action==="lock"){
       check(!lock&&room.includes(":m")&&this.locationKey(x)===room,"会議室に入ってから施錠してください");
       const inside=d.people.filter(p=>this.locationKey(p)===room).map(p=>p.id);
       d.roomLocks[room]={owner:uid,inside};
@@ -1670,7 +1732,7 @@ export class Office {
           check(offer.request&&lock?.owner===uid);
           send(uid,offer.src);
         }else if(action==="accept"){
-          check(!offer.request&&(!lock||lock.owner===offer.src));
+          check(!offer.request&&(!offer.share||offer.share==="join")&&(!lock||lock.owner===offer.src));
           if(lock&&!lock.inside.includes(uid))lock.inside.push(uid);
           this.moveToArea(x,room);
         }else check(action==="decline");
@@ -1982,9 +2044,9 @@ export class Office {
       check(request.method === "POST" && request.headers.get("origin") === origin &&
         (request.headers.get("content-type") || "").startsWith("application/json"));
       const text = await request.text();
-      check(text.length < 100000||(x&&text.length<2100000)||(x&&this.roleOf(uid)==="master"&&text.length<7000000));
+      check(text.length < 100000||(x&&text.length<4100000)||(x&&this.roleOf(uid)==="master"&&text.length<7000000));
       const b = JSON.parse(text), op = b.op;
-      check(text.length<100000 || op==="drawing" || this.roleOf(uid)==="master");
+      check(text.length<100000 || op==="drawing" || (op==="collaborate"&&b.action==="share"&&b.share==="image"&&text.length<950000) || this.roleOf(uid)==="master");
       const data = this.data;
       if (x && (x.deleted || x.suspended || this.one("SELECT uid FROM sessions WHERE sid=?",sid)?.uid!==uid))
         return json({error:"ログインし直してください"},401);
@@ -2104,6 +2166,7 @@ export class Office {
       if(op==="devices")return json(this.devicePanel(uid,sid,b));
       if(op==="fortune")return json(this.fortune(uid,b));
       if(op==="meetingChat")return json(this.meetingChat(uid,b));
+      if(op==="boardImage")return json(this.boardImage(uid,b));
       if(op==="drawing")return json(this.drawing(uid,b));
       if(op==="board")return json(this.board(uid,b));
       if(op==="visitorChat")return json(this.reception(uid,b));
@@ -2178,8 +2241,8 @@ export class Office {
         return json({ ok: true });
       }
       if (op === "logout") {
-        if(Object.values(data.roomLocks||{}).some(l=>l.inside.includes(uid))||data.offers?.some(o=>o.src===uid)){
-          data.offers=(data.offers||[]).filter(o=>o.src!==uid);
+        if(Object.values(data.roomLocks||{}).some(l=>l.inside.includes(uid))||data.offers?.some(o=>o.src===uid||o.active&&o.dst===uid)){
+          data.offers=(data.offers||[]).filter(o=>o.src!==uid&&!(o.active&&o.dst===uid));
           x.spot="";x.mode=-1;
           for(const [key,l] of Object.entries(data.roomLocks))if(l.owner===uid)delete data.roomLocks[key];
           this.cleanRooms();this.persist();
@@ -2358,10 +2421,11 @@ export class Office {
       if (["editMessage", "deleteMessage", "editGroup", "deleteGroup"].includes(op)) {
         const table = op.endsWith("Group") ? "group_chat" : "messages";
         check(Number.isInteger(b.id) && b.id > 0);
-        const m = this.one(`SELECT src,deleted,${table === "messages" ? "dst" : "g"} FROM ${table} WHERE id=?`, b.id);
+        const m = this.one(`SELECT src,deleted,${table === "messages" ? "dst,kind" : "g"} FROM ${table} WHERE id=?`, b.id);
         check(m && m.src === uid && !m.deleted, "自分のメッセージだけ編集・削除できます");
         this.throttle("edit" + uid, 40, 60000);
         if (op.startsWith("edit")) {
+          check(!m.kind?.startsWith("image:")&&m.kind!=="forward");
           const text2 = str(b.text, 500);
           check(text2);
           this.run(`UPDATE ${table} SET body=?,edited=? WHERE id=?`, text2, now, b.id);
@@ -2370,6 +2434,8 @@ export class Office {
           this.run(`UPDATE ${table} SET body='',deleted=1 WHERE id=?`, b.id);
         }
         if (table === "messages") {
+          if(m.kind?.startsWith("image:")&&!this.one("SELECT id FROM messages WHERE kind=? AND deleted=0",m.kind))
+            this.run("DELETE FROM board_images WHERE k=?",m.kind.slice(6));
           this.history.delete("dm:"+uid);
           this.history.delete("dm:"+m.dst);
           audience = id => id === uid || id === m.dst;

@@ -135,11 +135,11 @@ async function restoreVault(){
  await api('restore',{file,confirm:password,at,rev});location.reload()
 }
 function roomTools(){
- return '<div class=together>'+opBtn('📋 ホワイトボード','drawingUI()')+opBtn('🎫 来客窓口','receptionUI()')+'</div>'
+ return '<button class=wide onclick="shareRoom()">招待・共有</button><div class=together>'+opBtn('📋 ホワイトボード','drawingUI()')+opBtn('🎫 来客窓口','receptionUI()')+'</div>'
 }
 function roomUpdate(m){
- if(m.room!==areaKey())return
- if(m.type==='meetingChat'){if(box.open)$('inkRoom')?.addChat?.(m.message);return}
+ if(m.room!==areaKey()&&(!box.open||$('inkRoom')?.dataset.room!==m.room))return
+ if(m.type==='meetingChat'){if(box.open&&$('inkRoom')?.dataset.room===m.room)$('inkRoom').addChat?.(m.message);return}
  if(m.type==='drawing'){receiveDrawing(m);return}
  if(m.type==='boardUpdate'&&box.open&&$('boardText')){
   if($('boardText').value!==$('boardText').defaultValue)$('boardWarn').hidden=false

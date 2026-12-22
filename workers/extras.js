@@ -62,17 +62,80 @@ function receiveDrawing(m){
 function syncDrawing(){
  if(box.open&&$('inkRoom')){$('inkRoom').refresh();$('inkRoom').loadChat()}
 }
-function drawingUI(){
- const room=areaKey()
+function boardCanvas(rows,scale=2.5){
+ const colors=['#1d3557','#007765','#bc3853','#255dcb','#7c3bab'],paper=['#fff1a4','#b9f6da','#ffd0db','#c4e6ff','#e3d3ff']
+  const c=document.createElement('canvas'),ctx=c.getContext('2d')
+  c.width=1000*scale;c.height=600*scale;ctx.scale(scale,scale)
+  ctx.fillStyle='#f9fcff';ctx.fillRect(0,0,1000,600)
+  ctx.fillStyle='#cedcf0'
+  for(let x=10;x<1000;x+=20)for(let y=10;y<600;y+=20)ctx.fillRect(x-1,y-1,2,2)
+  ctx.lineWidth=4;ctx.lineCap=ctx.lineJoin='round'
+  for(const b of rows){
+   if(b.type==='pen'){
+    ctx.strokeStyle=colors[b.color];ctx.beginPath()
+    for(let i=0;i<b.points.length;i+=2)ctx.lineTo(b.points[i],b.points[i+1])
+    ctx.stroke()
+   }else{
+    ctx.save();ctx.translate(b.x+100,b.y+70);ctx.rotate((b.angle||0)*Math.PI/180);ctx.scale(b.scale||1,b.scale||1)
+    paintLabel(ctx,b,-100,-70);ctx.restore()
+   }
+  }
+  return c
+}
+ function paintLabel(ctx,b,x,y){
+ const colors=['#1d3557','#007765','#bc3853','#255dcb','#7c3bab'],paper=['#fff1a4','#b9f6da','#ffd0db','#c4e6ff','#e3d3ff']
+  ctx.save();ctx.translate(x,y)
+  if(b.type==='note'){
+   ctx.fillStyle=paper[b.color];ctx.fillRect(0,0,200,140)
+   ctx.fillStyle='#0001';ctx.fillRect(0,0,200,7)
+  }
+  ctx.fillStyle=colors[b.type==='note'?0:b.color];ctx.textBaseline='top'
+  let lines,size
+  for(size=18;size>=8;size--){
+   ctx.font='bold '+size+'px sans-serif'
+   lines=['']
+   for(const c of b.text){
+    if(c==='\n'||ctx.measureText(lines.at(-1)+c).width>182)lines.push('')
+    if(c!=='\n')lines[lines.length-1]+=c
+   }
+   if(lines.length*size*1.25<=116||size===8)break
+  }
+  ctx.scale(1,Math.min(1,116/(lines.length*size*1.25)))
+  lines.forEach((l,i)=>ctx.fillText(l,9,13+i*size*1.25))
+  ctx.restore()
+ }
+
+async function showBoardImage(id){
+ const r=await api('boardImage',{id})
+ const dialog=document.createElement('dialog')
+ dialog.id='boardPreview'
+ dialog.innerHTML='<div class=row><h2>共有時のボード画像</h2><button class=x>×</button></div>'
+ const image=new Image()
+ image.alt='共有時のホワイトボード'
+ image.style.width='100%'
+ image.src='data:image/png;base64,'+r.png
+ const link=document.createElement('a')
+ link.download='whiteboard.png';link.href=image.src;link.textContent='PNGを保存'
+ dialog.append(image,link)
+ box.append(dialog)
+ dialog.onclose=()=>dialog.remove()
+ dialog.querySelector('button').onclick=()=>dialog.close()
+ dialog.showModal()
+}
+function drawingUI(grant=null){
+ const room=grant?.room||areaKey(),canDraw=!grant||grant.active==='edit',canChat=!grant||grant.chat
+ if(!room)return
  const icons=['M4 16 16 4l4 4L8 20l-5 1zM13 7l4 4','M4 7V4h16v3M12 4v16m-4 0h8','M4 4h16v11l-5 5H4zM15 20v-5h5','M5 3l15 10-7 1-4 6z','M3 14 14 3l7 7-10 10H9zM8 9l7 7m-4 4h10','M7 12V6a1.5 1.5 0 013 0v5-7a1.5 1.5 0 013 0v7-5a1.5 1.5 0 013 0v6-3a1.5 1.5 0 013 0v6q0 6-6 6h-1q-3 0-5-3l-4-6q0-3 4 0z']
  icons.push('M3 3h10v10H3zM21 15a6 6 0 1 1-12 0 6 6 0 1 1 12 0')
  const icon=path=>'<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg>'
  modal(esc(roomTitle(room)),`<section id=inkRoom>
-  <div class=inkTop><button onclick="openArea()">‹ 戻る</button><small id=inkStatus role=status>読込中…</small>
-  <button onclick="opRun(boardUI)" aria-label="共同メモ・議事録">議事録</button>
+  <div class=inkTop><button onclick="${grant?'openOffers()':'openArea()'}">‹ 戻る</button><small id=inkStatus role=status>読込中…</small>
+  <button id=inkShare onclick="shareRoom()">招待・共有</button>
+  <button id=inkMinutes onclick="opRun(boardUI)" aria-label="共同メモ・議事録">議事録</button>
   <button id=inkMore aria-label="ファイルと全消去" aria-expanded=false>•••</button>
   <div id=inkFiles hidden><button data-export="png">PNG保存</button><button data-export="pdf">PDF保存</button><button data-export="json">JSON保存</button><button id=inkImport>JSON読み込み</button><input hidden type=file id=inkFile accept=".json,application/json"><button id=inkClear>全消去</button></div>
   <button id=inkMax aria-label="最大化" title="最大化">${icon('M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6')}</button></div>
+  <small id=inkPeople></small>
   <div class=inkWorkspace>
   <nav aria-label="描画ツール">${['手書き','テキスト','付箋','移動・編集','消しゴム','スクロール','図形'].map((l,i)=>'<button title="'+l+'" aria-label="'+l+'" data-tool="'+i+'">'+icon(icons[i])+'<span>'+['ペン','文字','付箋','移動','消す','手のひら','図形'][i]+'</span></button>').join('')}</nav>
   <div class=inkPage>
@@ -91,7 +154,7 @@ function drawingUI(){
   <form id=inkForm hidden><textarea maxlength=120 rows=2 aria-label="ボードの文字" placeholder="120文字まで" required></textarea><button class=primary>保存</button><button type=button>キャンセル</button><button id=inkDrop type=button>削除</button></form>
   <div class=inkScroll><svg id=ink viewBox="0 0 1000 600" xmlns="http://www.w3.org/2000/svg" aria-label="共有ホワイトボード"></svg></div>
   </div></div>
-  <section id=inkChat><div class=inkChatTitle><b>会議室チャット</b><small>投稿時の参加者のみ・履歴あり</small><button id=inkHistory aria-expanded=false>履歴を開く ⌃</button></div>
+  <section id=inkChat><div class=inkChatTitle><b>会議室チャット</b><small>参加者と共有中・履歴あり</small><button id=inkHistory aria-expanded=false>履歴を開く ⌃</button></div>
   <div id=inkLog role=log aria-label="会議室の履歴"></div>
   <form id=inkSend><input id=inkMessage maxlength=500 autocomplete=off required aria-label="会議室チャット" placeholder="会議室にメッセージ"><button class=primary>送信</button></form></section>
  </section>`)
@@ -101,6 +164,18 @@ function drawingUI(){
  const colors=['#1d3557','#007765','#bc3853','#255dcb','#7c3bab'],paper=['#fff1a4','#b9f6da','#ffd0db','#c4e6ff','#e3d3ff']
  const top=host.querySelector('.inkTop'),max=$('inkMax'),more=$('inkMore'),files=$('inkFiles')
  box.firstElementChild.querySelector('h2').after(top)
+ if(grant){
+  host.dataset.grant=grant.id
+  const end=document.createElement('button')
+  end.textContent='共有終了'
+  end.onclick=()=>action('collaborate',{action:'decline',id:grant.id},false)
+  top.insertBefore(end,max)
+  host.dataset.access=grant.active
+  for(const id of ['inkShare','inkMinutes','inkMore'])$(id).remove()
+  $('inkPeople').textContent='自席から参加 ・ '+shareLabels[grant.active]+(grant.chat&&grant.active!=='chat'?'＋チャット':'')+' ・ '+new Date(grant.exp).toLocaleTimeString('ja-JP')+'まで'
+  if(!canChat)$('inkChat').hidden=true
+  if(grant.active==='chat')status.textContent='共有中'
+ }else refreshShares()
  max.onclick=()=>{
   const full=host.classList.toggle('expanded')
   max.title=full?'元のサイズに戻す':'最大化'
@@ -129,11 +204,13 @@ function drawingUI(){
   const follow=bottom||!host.classList.contains('history')||log.scrollHeight-log.clientHeight-log.scrollTop<12
   const sorted=Array.from(chat.values()).sort((a,b)=>a.id-b.id)
   for(const row of sorted.slice(0,-100))chat.delete(row.id)
-  log.innerHTML=sorted.slice(-100).map(m=>'<div><time title="'+opTime(m.at)+'">'+new Date(m.at).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})+'</time><b>'+colleague(m.author)+'</b><span>'+esc(m.body)+'</span></div>').join('')||'<small>まだ発言はありません</small>'
+  log.innerHTML=sorted.slice(-100).map(m=>'<div><time title="'+opTime(m.at)+'">'+new Date(m.at).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})+'</time><b>'+colleague(m.author)+'</b><span>'+esc(m.body)+'</span>'+(!grant?'<button data-forward="'+m.id+'">転送</button>':'')+'</div>').join('')||'<small>まだ発言はありません</small>'
   if(follow)log.scrollTop=log.scrollHeight
  }
- host.addChat=m=>{if(!chat.has(m.id)){chat.set(m.id,m);showChat()}}
+ log.onclick=e=>{const m=chat.get(+e.target.dataset.forward);if(m&&!grant)shareRoom(m)}
+ host.addChat=m=>{if(canChat&&!chat.has(m.id)){chat.set(m.id,m);showChat()}}
  host.loadChat=async()=>{
+  if(!canChat)return
   const latest=Math.max(0,...chat.keys())
   try{
    const {messages}=await api('meetingChat',{room})
@@ -237,48 +314,12 @@ function drawingUI(){
    saveFile(new Blob([JSON.stringify({format:'office-board-v1',items:rows})],{type:'application/json'}),'json')
    return
   }
-  const c=document.createElement('canvas'),ctx=c.getContext('2d')
-  c.width=2500;c.height=1500;ctx.scale(2.5,2.5)
-  ctx.fillStyle='#f9fcff';ctx.fillRect(0,0,1000,600)
-  ctx.fillStyle='#cedcf0'
-  for(let x=10;x<1000;x+=20)for(let y=10;y<600;y+=20)ctx.fillRect(x-1,y-1,2,2)
-  ctx.lineWidth=4;ctx.lineCap=ctx.lineJoin='round'
-  for(const b of rows){
-   if(b.type==='pen'){
-    ctx.strokeStyle=colors[b.color];ctx.beginPath()
-    for(let i=0;i<b.points.length;i+=2)ctx.lineTo(b.points[i],b.points[i+1])
-    ctx.stroke()
-   }else{
-    ctx.save();ctx.translate(b.x+100,b.y+70);ctx.rotate((b.angle||0)*Math.PI/180);ctx.scale(b.scale||1,b.scale||1)
-    paintLabel(ctx,b,-100,-70);ctx.restore()
-   }
-  }
+  const c=boardCanvas(rows)
   c.toBlob(async blob=>{
    if(!blob){status.textContent='画像化できませんでした';return}
    if(format==='png')saveFile(blob,'png')
    else saveFile(inkPdf(new Uint8Array(await blob.arrayBuffer())),'pdf')
   },format==='png'?'image/png':'image/jpeg',0.97)
- }
- function paintLabel(ctx,b,x,y){
-  ctx.save();ctx.translate(x,y)
-  if(b.type==='note'){
-   ctx.fillStyle=paper[b.color];ctx.fillRect(0,0,200,140)
-   ctx.fillStyle='#0001';ctx.fillRect(0,0,200,7)
-  }
-  ctx.fillStyle=colors[b.type==='note'?0:b.color];ctx.textBaseline='top'
-  let lines,size
-  for(size=18;size>=8;size--){
-   ctx.font='bold '+size+'px sans-serif'
-   lines=['']
-   for(const c of b.text){
-    if(c==='\n'||ctx.measureText(lines.at(-1)+c).width>182)lines.push('')
-    if(c!=='\n')lines[lines.length-1]+=c
-   }
-   if(lines.length*size*1.25<=116||size===8)break
-  }
-  ctx.scale(1,Math.min(1,116/(lines.length*size*1.25)))
-  lines.forEach((l,i)=>ctx.fillText(l,9,13+i*size*1.25))
-  ctx.restore()
  }
  async function replaceAll(rows){
   if(!host.isConnected||!box.open)return
@@ -337,6 +378,7 @@ function drawingUI(){
  }
  host.accept=item=>loading?queued.push(item):apply(item)
  host.refresh=async()=>{
+  if(grant?.active==='chat')return
   if(loading){again=true;return}
   loading=true
   try{
@@ -412,7 +454,7 @@ function drawingUI(){
   svg.style.cursor=n===5?'grab':n===3?'move':n===4?'pointer':'crosshair'
  }
  host.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>setTool(+b.dataset.tool))
- setTool(0)
+ setTool(canDraw?0:5)
  function edit(body,old){
   draft={body,old};field.value=body.text||'';form.hidden=false;chooseColor(body.color);drop.hidden=!old
   actions();field.focus()
@@ -624,7 +666,7 @@ function drawingUI(){
  }
 
  svg.onpointerdown=e=>{
-  if(e.button!==0||busy||loading||!ready)return
+  if(e.button!==0||busy||loading||!ready||(!canDraw&&tool!==5))return
   if(draft){
    const [x,y]=point(e),old=draft.old
    if(old&&!drag&&inLabel(old.body,x,y)){

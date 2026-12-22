@@ -80,13 +80,141 @@ function inviteForm(id,key=''){
  $('inviteSelected').onclick=e=>opRun(()=>collab('invite',{targets:chosen(),room:$('travelRoom').value}),e.currentTarget)
  redraw()
 }
+
+// Direct room invitations extend the existing office offer list.
+const shareLabels={join:'会議室に招待',view:'ボード閲覧',edit:'ボード共同編集',chat:'チャットのみ',image:'ボード画像を送信',forward:'発言を転送'}
+function shareOffer(o){
+ const incoming=o.dst===uid
+ const button=(act,text)=>'<button onclick="shareReply(\''+act+'\',\''+o.id+'\')">'+text+'</button>'
+ return '<article class=travelCard><strong>'+colleague(incoming?o.src:o.dst)+(incoming?' さんから':' さんへ')+' ・ '+esc(roomTitle(o.room))+'</strong><p>'+
+ shareLabels[o.active||o.share]+(o.chat&&o.share!=='chat'?' ＋ チャット':'')+'　'+new Date(o.exp).toLocaleTimeString('ja-JP')+'まで</p>'+
+ (o.note?'<p class=quote>'+esc(o.note)+'</p>':'')+
+ (incoming?(o.active?button('open','自席から開く')+button('decline','共有終了'):
+ (o.share==='join'?button('accept','参加する'):'')+button('remote',o.share==='join'?'閲覧だけ':'自席から参加')+button('later','あとで')+button('decline','断る')):
+ button('cancel',o.active?'共有を解除':'取り消す'))+'</article>'
+}
+function showInvitation(o){
+ const card=document.createElement('aside')
+ card.className='shareAlert'
+ card.dataset.offer=o.id
+ card.setAttribute('aria-live','polite')
+ card.innerHTML=shareOffer(o)
+ const parent=box.open?box:document.body
+ parent.querySelector('.shareAlert')?.remove()
+ parent.append(card)
+ setTimeout(()=>card.remove(),30000)
+}
+async function shareReply(act,id){
+ const alertCard=document.querySelector('.shareAlert')
+ const popup=alertCard?.dataset.offer===id
+ if(popup)alertCard.remove()
+ if(popup&&act==='later')return
+ if(popup&&box.open&&!['decline','later'].includes(act)&&!confirm('現在の画面を閉じて招待を開きますか？'))return
+ if(act==='later'){box.close();return}
+ if(act!=='open'&&!await action('collaborate',{action:act,id},false))return
+ if(act==='accept'){box.close();go(uid);return}
+ if(act==='remote'||act==='open'){
+  const grant=data.offers.find(o=>o.dst===uid&&o.id===id&&o.active&&o.exp>Date.now())
+  if(grant)drawingUI(grant)
+  else toast('共有が終了しました')
+ }else if(!popup)openOffers()
+}
+function refreshShares(){
+ for(const card of document.querySelectorAll('.shareAlert')){
+  if(!data.offers.some(o=>o.id===card.dataset.offer&&!o.active&&o.exp>Date.now()))card.remove()
+ }
+ const host=$('inkRoom')
+ if(host?.dataset.grant&&box.open&&!data.offers.some(o=>o.id===host.dataset.grant&&o.dst===uid&&o.active&&o.exp>Date.now())){
+  box.close();toast('会議室の共有が終了しました')
+ }
+ const list=$('shareRoster')
+ const current=(data.viewers||[]).filter(o=>o.exp>Date.now())
+ if($('inkPeople')&&!host?.dataset.grant)$('inkPeople').textContent=current.length?'自席から参加中　'+current.map(o=>memberLabel(person(o.dst))+'（'+shareLabels[o.active]+(o.chat&&o.active!=='chat'?'＋チャット':'')+'）').join('、'):''
+ if(!list)return
+ if(list.dataset.room!==areaKey()){$('shareDialog').close();return}
+ list.replaceChildren()
+ for(const o of data.offers.filter(o=>o.src===uid&&o.share&&o.room===areaKey()&&o.exp>Date.now())){
+  const row=document.createElement('div'),btn=document.createElement('button')
+  row.className='row'
+  row.append(memberLabel(person(o.dst))+' ・ '+shareLabels[o.active||o.share]+(o.active?' 共有中':' 招待中')+' '+new Date(o.exp).toLocaleTimeString('ja-JP'))
+  btn.textContent=o.active?'解除':'取消'
+  btn.onclick=()=>action('collaborate',{action:'cancel',id:o.id},false)
+  row.append(btn);list.append(row)
+ }
+}
+function shareRoom(message){
+ const room=areaKey()
+ if(!room||!room.includes(':m')||$('shareDialog'))return
+ if(data.locks[room]&&data.locks[room].owner!==uid)return alert('施錠中は施錠した人だけが招待・共有できます')
+ const dialog=document.createElement('dialog')
+ dialog.id='shareDialog'
+ const peers=data.people.filter(p=>p.id!==uid&&!p.deleted&&!p.suspended)
+ dialog.innerHTML=`<div class=row><h2>招待・共有</h2><button class=x aria-label="閉じる">×</button></div>
+ <strong>${esc(roomTitle(room))}</strong>
+ <label>共有方法<select id=shareMode>${Object.entries(shareLabels).filter(([k])=>message?k==='forward':k!=='forward').map(([k,l])=>'<option value="'+k+'">'+l+'</option>').join('')}</select></label>
+ ${message?'<div class=quote>'+colleague(message.author)+'　'+esc(message.body)+'</div>':''}
+ <div id=shareLive><label>有効期限<select id=shareTime><option value=10>10分</option><option value=30>30分</option><option value=60>1時間</option></select></label>
+ <label id=shareWithChat><input type=checkbox id=shareChat> 今後の会議室チャットも共有</label>
+ <label>メッセージ（任意）<input maxlength=120 id=shareNote placeholder="この図を確認してください"></label></div>
+ <small id=shareExplain></small>
+ <input type=search id=shareSearch class=wide placeholder="名前・部署で検索">
+ <div id=sharePeers>${peers.map(p=>'<label><input type=checkbox value="'+p.id+'"> '+colleague(p.id)+'　<small>'+esc(groups[p.g])+'</small></label>').join('')}</div>
+ <button class="primary wide" id=shareGo></button>
+ <div id=shareRoster></div>`
+ box.append(dialog)
+ dialog.onclose=()=>dialog.remove()
+ dialog.querySelector('.x').onclick=()=>dialog.close()
+ $('shareRoster').dataset.room=room
+ const mode=$('shareMode'),go=$('shareGo'),inputs=[...dialog.querySelectorAll('#sharePeers input')]
+ const chosen=()=>inputs.filter(i=>i.checked).map(i=>+i.value)
+ function redraw(){
+  const copy=['image','forward'].includes(mode.value)
+  $('shareLive').hidden=copy
+  $('shareWithChat').hidden=!['edit','view'].includes(mode.value)
+  $('shareExplain').textContent=copy?'個人チャットにコピーが残ります。期限や共有解除の対象外です。':
+   (mode.value==='join'?'相手は入室または閲覧だけを選べます。':'相手は自席のまま参加できます。過去の発言は共有しません。')+' 送信者の退出でも終了します。再送すると自分からの同じ部屋の共有を更新します。'
+  for(const i of inputs){
+   const p=person(+i.value)
+   i.disabled=!copy&&spotKey(p)===room
+   if(i.disabled)i.checked=false
+   i.parentElement.hidden=!norm([memberLabel(p),p.name,p.nick,groups[p.g]].join(' ')).includes(norm($('shareSearch').value))
+  }
+  go.disabled=!chosen().length||chosen().length>40
+  go.textContent=(copy?'個人チャットに送信':'招待を送信')+'（'+chosen().length+' / 40人）'
+ }
+ mode.onchange=$('shareSearch').oninput=$('sharePeers').onchange=redraw
+ go.onclick=async()=>{
+  const share=mode.value,targets=chosen()
+  if(['image','forward'].includes(share)&&!confirm(targets.map(id=>memberLabel(person(id))).join('、')+' さんの個人チャットに送信しますか？'))return
+  go.disabled=true
+  let png
+  if(share==='image'){
+   try{
+    const {items}=await api('drawing',{room})
+    if(!items.length)throw Error('ボードが空です')
+    const rows=items.map(item=>item.body).sort((a,b)=>(a.z||0)-(b.z||0))
+    png=boardCanvas(rows,1.25).toDataURL('image/png').split(',')[1]
+    if(png.length>900000)throw Error('画像が大きいためPNG保存をご利用ください')
+   }catch(e){alert(e.message);redraw();return}
+   if(!dialog.open)return
+  }
+  if(await action('collaborate',{action:'share',room,targets,share,png,minutes:+$('shareTime').value,chat:$('shareChat').checked,note:$('shareNote').value,message:message?.id},false)){
+   dialog.close();toast(targets.length+'人に送信しました')
+  }else if(dialog.open)redraw()
+ }
+ redraw();refreshShares();dialog.showModal()
+}
+
+
 function offerCard(o){
+ if(o.share)return shareOffer(o)
  const incoming=o.dst===uid
  const button=(act,label)=>`<button onclick="collab('${act}',{id:'${o.id}'})">${label}</button>`
  return `<article class=travelCard><strong>${colleague(incoming?o.src:o.dst)} さん${incoming?'から':'へ'}の${o.request?'入室申請':'お誘い'}</strong><p>${esc(roomTitle(o.room))}　<small>${new Date(o.exp).toLocaleTimeString('ja-JP')} まで</small></p>
  ${incoming?((o.request?button('approve','承認して招待'):button('accept','承諾して移動'))+' '+button('decline','断る')):button('cancel','取り消す')}</article>`
 }
 function openOffers(){
+ document.querySelectorAll('.shareAlert').forEach(card=>card.remove())
  const active=data.offers.filter(o=>o.exp>Date.now()).sort((a,b)=>(b.dst===uid)-(a.dst===uid))
  modal('お誘い・入室申請','<div id=travelList>'+(active.map(offerCard).join('')||'現在のお誘いはありません')+'</div><button class=wide onclick="inviteForm()">＋ 一緒に移動</button>')
 }
@@ -98,7 +226,8 @@ function refreshCollab(){
   if(!owner?.deskPublished||owner.deleted||owner.suspended){box.close();toast('デスクの公開が終了しました')}
  }
  const activeRoom=box.querySelector('[data-room]')?.dataset.room
- if(box.open&&activeRoom&&activeRoom!==areaKey())box.close()
+ if(box.open&&activeRoom&&activeRoom!==areaKey()&&!$('inkRoom')?.dataset.grant)box.close()
+ refreshShares()
  if(!$('deptBtn'))$('tools').insertAdjacentHTML('beforeend','<button id=deptBtn onclick="teamUI()">部署管理</button>')
  $('deptBtn').hidden=data.teamScope==null
  if(!$('travelBtn'))$('tools').insertAdjacentHTML('beforeend','<button id=travelBtn onclick="openOffers()"></button><button id=pinsBtn onclick="openPins()"></button>')
@@ -114,7 +243,8 @@ function refreshCollab(){
   if(next)ringOffice('invite',next.id)
   const pin=pins.find(p=>!previousCollab.pins.has(p.id))
   if(!next&&pin)ringOffice('note',pin.id)
-  if(next)toast(next.request?'入室申請が届きました':'お誘いが届きました',openOffers,'確認')
+  if(next?.share)showInvitation(next)
+  else if(next)toast(next.request?'入室申請が届きました':'お誘いが届きました',openOffers,'確認')
   else if(pin)toast('デスクに付箋が届きました',openPins,'読む')
  }
  previousCollab={uid,offers:new Set(incoming.map(o=>o.id)),pins:new Set(pins.map(p=>p.id))}

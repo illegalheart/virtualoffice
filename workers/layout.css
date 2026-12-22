@@ -337,3 +337,37 @@ body[data-skin] #layoutCenter #room>.floorScroll:has(+.compactTalk){grid-row:2;a
  #inkRoom #inkActions button{padding:3px 5px;font-size:12px}
  #inkRoom #inkTransform button:nth-child(-n+4){min-width:32px;font-size:17px}
 }
+
+#box #shareDialog{width:min(460px,96vw);max-height:93dvh;overflow:auto;padding:16px}
+#shareDialog::backdrop,#boardPreview::backdrop{background:#10244877}
+#shareDialog h2,#boardPreview h2{font-size:18px;margin:0;flex:1}
+#shareDialog label:not([hidden]){display:flex;align-items:center;gap:8px;margin:8px 0}
+#shareDialog :is(input:not([type=checkbox]),select){flex:1;min-width:0}
+#shareDialog #shareLive label:last-child{display:block}
+#shareDialog #shareNote{width:100%}
+#sharePeers{max-height:24dvh;overflow:auto;border-block:1px solid #dae5f6}
+#sharePeers label:not([hidden]){cursor:pointer;margin:0;padding:10px 4px;overflow-wrap:anywhere}
+#sharePeers label:has(:checked){background:#e9f2ff}
+#sharePeers input,#shareWithChat input{width:18px;height:18px;flex:none;margin:0}
+#shareRoster .row{font-size:13px;justify-content:space-between}
+#shareDialog .quote{max-height:110px;overflow:auto;overflow-wrap:anywhere}
+#box #boardPreview{width:min(96vw,1100px);padding:10px}
+#inkPeople:not(:empty){padding:5px 10px;background:#edf6ff;color:#164d84;max-height:64px;overflow:auto}
+#inkRoom #inkChat[hidden],#inkRoom[data-access=view] :is(nav,#inkColor,#inkActions),#inkRoom[data-access=chat] .inkWorkspace{display:none}
+#inkRoom[data-access=chat] #inkChat,#inkRoom[data-access=chat] #inkLog{flex:1;height:auto}
+#inkRoom[data-access=chat] #inkHistory{display:none}
+#inkRoom[data-access=chat] #inkLog span{white-space:pre-wrap}
+#inkRoom:not([data-grant]) #inkLog>div{grid-template-columns:42px minmax(48px,13%) minmax(0,1fr) 40px;gap:4px}
+#inkRoom #inkLog button{font-size:12px;border:none;padding:0 3px;min-height:26px;height:26px;color:#304aa3}
+@media(max-width:520px){
+ #box:has(#inkRoom)>.row{flex-wrap:wrap}
+ #box:has(#inkRoom) h2{flex-basis:80%}
+ #box:has(#inkRoom) .inkTop{order:3;justify-content:space-between;width:100%}
+ #box:has(#inkRoom) .inkTop button{flex:auto}
+}
+
+
+.shareAlert{position:fixed;z-index:100000;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:min(440px,94vw);max-height:80dvh;overflow:auto;color:#182f57;border-radius:14px;background:#fff;box-shadow:0 10px 40px #14234440}
+.shareAlert .travelCard{margin:0;background:#fff}
+.shareAlert .travelCard button{padding:8px 10px;margin:2px;font-size:14px}
+.shareAlert .travelCard button:first-of-type{color:white;background:#244577}
