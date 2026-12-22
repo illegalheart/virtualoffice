@@ -208,3 +208,20 @@ function arrangeOfficeDock(){
  bar.addEventListener('keydown',e=>{if(e.key==='Escape'){show(false);edit(null)}})
  bar.addEventListener('focusin',e=>{if(!reactions.contains(e.target))show(false)})
 }
+
+function organizePanel(field){
+ const adminPanel=field==='ag',first=$(field).closest('label')
+ const panel=document.createElement('section'),menu=document.createElement('nav'),content=document.createElement('div')
+ panel.className='officePrefs'
+ menu.setAttribute('aria-label',adminPanel?'管理メニュー':'個人メニュー')
+ const head=box.firstElementChild
+ const nodes=Array.from(box.children).slice(1)
+ const heading=document.createElement('strong')
+ heading.textContent=adminPanel?'管理メニュー':'個人メニュー'
+ menu.append(heading)
+ for(const el of nodes){
+  if(el===first||content.contains(first)||el.getAttribute('onclick')==='editAvatar()')content.append(el)
+  else menu.append(el)
+ }
+ panel.append(menu,content);head.after(panel)
+}

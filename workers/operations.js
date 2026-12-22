@@ -139,6 +139,7 @@ function roomTools(){
 }
 function roomUpdate(m){
  if(m.room!==areaKey())return
+ if(m.type==='meetingChat'){if(box.open)$('inkRoom')?.addChat?.(m.message);return}
  if(m.type==='drawing'){receiveDrawing(m);return}
  if(m.type==='boardUpdate'&&box.open&&$('boardText')){
   if($('boardText').value!==$('boardText').defaultValue)$('boardWarn').hidden=false

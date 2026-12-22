@@ -185,6 +185,7 @@ export class Office {
       "events(id INTEGER PRIMARY KEY,actor INTEGER,detail TEXT,at INTEGER)",
       "device(sid TEXT PRIMARY KEY,ref TEXT UNIQUE,agent TEXT,last INTEGER)",
       "tickets(id INTEGER PRIMARY KEY,code TEXT UNIQUE,issuer INTEGER,g INTEGER,exp INTEGER,issued INTEGER,uses INTEGER,quota INTEGER)",
+      "meeting_chat(id INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT,author INTEGER,body TEXT,at INTEGER,audience TEXT)",
       "ink_epoch(room TEXT PRIMARY KEY, token TEXT)",
       "drawing(room TEXT,k TEXT,body TEXT,revision INTEGER,author INTEGER,PRIMARY KEY(room,k))",
       "read_positions(uid INTEGER,thread TEXT,last_id INTEGER NOT NULL,PRIMARY KEY(uid,thread))",
@@ -206,6 +207,7 @@ export class Office {
     ])this.run("CREATE TABLE IF NOT EXISTS "+schema);
     this.run("CREATE INDEX IF NOT EXISTS mail_due ON mail_queue(due)");
     this.run("CREATE INDEX IF NOT EXISTS mail_uid ON mail_queue(uid,tries)");
+    this.run("CREATE INDEX IF NOT EXISTS meeting_chat_room ON meeting_chat(room,id)");
     this.run("CREATE INDEX IF NOT EXISTS pins_sent ON pin_details(src,id)");
     this.run("INSERT OR IGNORE INTO pin_details SELECT id,src,dst,0,0,NULL,0,at FROM desk_notes");
     this.run("INSERT OR IGNORE INTO tickets(code,issuer,g,exp,issued,uses,quota) SELECT code,issuer,g,exp,exp-86400000,0,1 FROM invites");
@@ -387,6 +389,27 @@ export class Office {
     }
     return clean;
   }
+  meetingChat(uid,b){
+    const room=b.room;
+    this.meetingRoom(uid,room);
+    if(b.body===undefined){
+      const messages=this.all("SELECT * FROM meeting_chat WHERE room=? ORDER BY id DESC LIMIT 100",room)
+        .filter(row=>JSON.parse(row.audience).includes(uid))
+        .map(({id,author,body,at})=>({id,author,body,at})).reverse();
+      return {messages};
+    }
+    const body=str(b.body,500),at=Date.now();
+    check(body,"メッセージを入力してください");
+    this.throttle("meetingChat"+uid,30,60000);
+    const audience=this.data.people.filter(p=>this.locationKey(p)===room).map(p=>p.id);
+    this.run("INSERT INTO meeting_chat(room,author,body,at,audience) VALUES(?,?,?,?,?)",room,uid,body,at,JSON.stringify(audience));
+    const {id}=this.one("SELECT id FROM meeting_chat WHERE room=? ORDER BY id DESC LIMIT 1",room);
+    this.run("DELETE FROM meeting_chat WHERE room=? AND id < (SELECT id FROM meeting_chat WHERE room=? ORDER BY id DESC LIMIT 1 OFFSET 99)",room,room);
+    const message={id,author:uid,body,at};
+    this.signalRoom(room,"meetingChat",{message});
+    return {message};
+  }
+
   drawing(uid,b){
     const room=b.room;
     this.meetingRoom(uid,room);
@@ -2033,6 +2056,7 @@ export class Office {
       if(op==="markRead")return json(this.markRead(uid,b.marks));
       if(op==="devices")return json(this.devicePanel(uid,sid,b));
       if(op==="fortune")return json(this.fortune(uid,b));
+      if(op==="meetingChat")return json(this.meetingChat(uid,b));
       if(op==="drawing")return json(this.drawing(uid,b));
       if(op==="board")return json(this.board(uid,b));
       if(op==="visitorChat")return json(this.reception(uid,b));

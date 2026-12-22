@@ -293,7 +293,7 @@ def build_assets():
     app=app.replace("[x.name,x.nick].some", "[x.name,x.nick,whereabouts(x)].some").replace("名前を入力", "名前・部署・場所を入力")
     app=app.replace("function spotKey(x){","function spotKey(x){if(x.lockedOut)return '';").replace("function spotOf(x){","function spotOf(x){if(x.lockedOut)return '';")
     app=app.replace("modal('オフィス管理',", """modal('オフィス管理','<button class="wide primary" onclick="operations()">運用管理・セキュリティ</button>'+""")
-    app=app.replace("else spacePacket(m)", "else if(['boardUpdate','visitorUpdate','drawing'].includes(m.type))roomUpdate(m);else spacePacket(m)")
+    app=app.replace("else spacePacket(m)", "else if(['boardUpdate','visitorUpdate','drawing','meetingChat'].includes(m.type))roomUpdate(m);else spacePacket(m)")
     app=app.replace(" <small>同じエリアの人だけ", """ ${meeting?roomTools():''}
  <small>同じエリアの人だけ""")
     app=app.replace("modal('自分の設定',roleBadge(x)+", """modal('自分の設定',roleBadge(x)+'<button class=wide onclick="opRun(deviceUI)">ログイン端末</button>'+""")
@@ -361,6 +361,8 @@ def build_assets():
     ]:
         assert app.count(old)==1,old
         app=app.replace(old,new)
+    app=app.replace(";$('ag').onchange=adminBody;adminBody()", ";organizePanel('ag');$('ag').onchange=adminBody;adminBody()")
+    app=app.replace("storeSettings()\">保存する</button>')}", "storeSettings()\">保存する</button>');organizePanel('nick')}")
     icons = {}
     for name in ("favicon.ico", "apple-touch-icon.png"):
         with open(os.path.join(ROOT, "art", name), "rb") as f:

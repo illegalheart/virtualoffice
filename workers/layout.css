@@ -228,3 +228,85 @@ body[data-skin] #layoutCenter #room>.floorScroll:has(+.compactTalk){grid-row:2;a
  #layoutCenter #room>.floorTools button[onclick="searchPeople()"]{display:none}
  #room .quickActions button{min-height:34px}
 }
+
+/* Meeting workspace */
+#box:has(#inkRoom){width:min(1180px,96vw);height:92dvh;max-height:100dvh;max-width:100vw;padding:0;overflow:hidden}
+#box[open]:has(#inkRoom){display:flex;flex-direction:column}
+#box:has(#inkRoom.expanded){width:100vw;height:100dvh;border-radius:0;margin:0;border:none}
+#box:has(#inkRoom)>.row{position:relative;flex:none;display:flex;flex-wrap:nowrap;gap:6px;padding:7px 12px;margin:0;background:#182f57;color:white}
+#box:has(#inkRoom) h2{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0;flex:1;min-width:0;color:white}
+.inkTop,.inkOptions,.inkScale,#inkColor,#inkSend,.inkChatTitle{display:flex;align-items:center;gap:6px}
+#box:has(#inkRoom)>.row button,#inkRoom button{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;margin:0;padding:6px 10px;min-height:35px;font-size:13px}
+#box:has(#inkRoom)>.row :is(.inkTop>button,.x){color:white;border:0;background:#ffffff16}
+#box:has(#inkRoom)>.row button:hover{background:#62789c;color:white}
+#inkStatus{color:#9ef4cc;margin-right:6px;font-size:12px;max-width:18vw}
+#inkFiles:not([hidden]){position:absolute;right:12px;top:100%;display:grid;gap:4px;padding:8px;background:white;color:#16335d;box-shadow:0 6px 24px #11274733;border-radius:12px;z-index:5}
+#inkRoom,.inkPage{display:flex;flex-direction:column;min-height:0;min-width:0;flex:1}
+.inkWorkspace{display:flex;min-height:0;flex:1}
+.inkWorkspace nav{display:flex;flex-direction:column;border-right:1px solid #dde6f1;gap:4px;padding:8px 5px;overflow:auto}
+#inkRoom nav button{border:0;flex-direction:column;gap:2px;min-height:51px;font-size:11px;width:65px;padding:3px}
+.inkOptions{padding:5px 10px;justify-content:space-between;border-bottom:1px solid #dfe7f0}
+#inkRoom #inkColor button{width:25px;height:25px;min-height:0;border-radius:50%;border:2px solid white;padding:0}
+#inkRoom #inkColor [aria-pressed=true]{outline:2px solid #24436b}
+#inkHint{font-size:12px}
+#inkRoom .inkScroll{min-height:0;flex:1;max-height:none;border:0;border-radius:0;margin:0;background:#eff4fa}
+#inkRoom #inkForm:not([hidden]){padding:4px 8px;margin:0}
+#inkChat{border-top:1px solid #d6dfed;padding:6px 14px max(9px,env(safe-area-inset-bottom));display:flex;flex-direction:column;min-height:0;gap:4px}
+#inkRoom.history #inkChat{height:48%;flex:none}
+.inkChatTitle{font-size:14px}
+#inkRoom #inkHistory{margin-left:auto;border:0;color:#3453ab;min-height:30px}
+#inkLog{overflow:auto;height:52px;overscroll-behavior:contain;font-size:14px}
+.history #inkLog{flex:1}
+#inkLog>div{display:grid;grid-template-columns:45px minmax(64px,13%) 1fr;gap:8px;line-height:26px}
+#inkLog time{font-size:12px;color:#586d89}
+#inkLog b,#inkRoom:not(.history) #inkLog span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#inkLog span{overflow-wrap:anywhere;white-space:pre-wrap}
+#inkSend input{min-width:0;flex:1;font-size:16px;height:40px}
+#inkSend .phraseMenu{max-width:110px;height:40px;padding:4px}
+#inkRoom #inkSend button{height:40px;padding-inline:18px}
+#box:has(.officePrefs){width:min(840px,95vw)}
+.officePrefs{display:grid;grid-template-columns:230px minmax(0,1fr);gap:22px}
+.officePrefs nav{display:flex;flex-direction:column;align-items:start;gap:6px;background:#f3f6ff;border-radius:12px;padding:12px}
+.officePrefs nav button{margin:0;text-align:left;width:100%;font-size:14px;padding:11px}
+.officePrefs>div{min-width:0}
+.officePrefs .list span{overflow-wrap:anywhere}
+@media(max-width:720px){
+ #box:has(#inkRoom){width:98vw;height:94dvh}
+ #box:has(#inkRoom)>.row{padding:5px;gap:3px}
+ #box:has(#inkRoom) h2{font-size:13px}
+ .inkTop{gap:3px}
+ #box:has(#inkRoom)>.row button,#inkRoom button{padding:5px 7px;font-size:12px}
+ #inkStatus,#inkHint{display:none}
+ .inkWorkspace{flex-direction:column-reverse}
+ .inkWorkspace nav{flex:none;flex-direction:row;border-top:1px solid #dae4f2;gap:1px;padding:3px}
+ #inkRoom nav button{flex:1;width:auto;min-width:44px;padding:1px;min-height:46px}
+ #inkRoom nav svg{width:19px}
+ #inkRoom .inkOptions{padding:4px 7px}
+ #inkRoom #inkColor button{width:23px;height:23px}
+ #inkChat{padding:3px 6px max(5px,env(safe-area-inset-bottom))}
+ .inkChatTitle{font-size:12px;gap:3px}
+ .inkChatTitle small{font-size:10px}
+ #inkRoom #inkHistory{padding:2px}
+ #inkLog{height:26px;font-size:13px}
+ #inkSend .phraseMenu{width:84px;font-size:12px}
+ #inkSend input{padding:5px}
+ #inkRoom #inkSend button{padding-inline:10px}
+ .officePrefs{display:flex;flex-direction:column;gap:10px}
+ .officePrefs nav{display:grid;grid-template-columns:1fr 1fr;padding:6px}
+ .officePrefs nav strong{display:none}
+ .officePrefs nav button{font-size:12px;height:100%;padding:7px;min-height:44px}
+}
+@media(max-height:520px){
+ #inkRoom #inkLog,.inkChatTitle small,#inkRoom nav span{display:none}
+ #inkRoom.history #inkLog{display:block}
+ #inkRoom nav button{min-height:36px}
+ #inkRoom.history .inkWorkspace{display:none}
+ #inkRoom.history #inkChat{height:auto;flex:1}
+}
+
+
+#box:has(#inkRoom.typing){height:var(--board-height);top:var(--board-top);bottom:auto;margin:0 auto}
+#inkRoom.typing:has(#inkSend :focus) .inkWorkspace,#inkRoom.typing:has(#inkForm :focus) #inkChat{display:none}
+#inkRoom.typing:has(#inkSend :focus) #inkChat,#inkRoom.typing #inkLog{display:flex;flex-direction:column;flex:1}
+#inkRoom.typing #inkLog{display:block}
+#inkRoom.typing #inkLog span{white-space:pre-wrap;overflow-wrap:anywhere}
