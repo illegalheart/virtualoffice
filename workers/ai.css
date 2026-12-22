@@ -2,7 +2,7 @@
 #box[open]:has(#aiPanel){height:min(870px,95dvh);display:flex;flex-direction:column;overflow:hidden;padding:16px}
 #box:has(#aiPanel)>.row{margin:0 0 10px;flex:none}
 #aiPanel{display:flex;flex:1;min-height:0;flex-direction:column;gap:8px}
-.aiHeader,.aiPair,#aiMeter{display:flex;gap:10px;align-items:center}
+.aiHeader,.aiPair,.aiProviderMeter{display:flex;gap:10px;align-items:center}
 .aiHeader select,.aiHeader small,.aiPair>*{flex:1;min-width:0}
 .aiHeader button{white-space:nowrap}
 #aiSettings label:not(.aiChoice){display:block;margin:10px 0}
@@ -14,11 +14,11 @@
 #aiSettings label:has(input:checked):is(.aiToggle,.aiChoice){background:#edf4ff;border-color:#8aaaff}
 #aiSettings h3{margin:20px 0 8px}
 #aiSettings .row{margin-top:15px}
-#aiMeter{display:grid;grid-template-columns:1fr 1fr;background:#f0f5fc;padding:10px 14px;gap:6px 18px;border-radius:12px;font-size:12px;color:#405778}
-#aiMeter span{display:block}
-#aiMeter strong{font-size:18px;color:#132f5a}
-#aiMeter small{grid-column:1/-1;font-size:11px}
-#aiMeter progress{display:block;width:100%;height:7px;accent-color:#087e74}
+.aiProviderMeter{display:grid;grid-template-columns:1fr 1fr;background:#f0f5fc;padding:10px 14px;gap:6px 18px;border-radius:12px;font-size:12px;color:#405778}
+.aiProviderMeter span{display:block}
+.aiProviderMeter strong{font-size:18px;color:#132f5a}
+.aiProviderMeter small{grid-column:1/-1;font-size:11px}
+.aiProviderMeter progress{display:block;width:100%;height:7px;accent-color:#087e74}
 #aiCapability{font-size:13px;color:#175c62}
 #aiThread{overflow:auto;min-height:0;flex:1;border-block:1px solid #dce6f2;overscroll-behavior:contain;overflow-wrap:anywhere}
 .aiWelcome{text-align:center;padding:32px 12px;color:#405778}
@@ -34,14 +34,14 @@
  #box[open]:has(#aiPanel){height:100dvh;max-height:100dvh;width:100vw;max-width:100vw;border-radius:0;padding:10px}
  #aiPanel{gap:5px}
  #aiSettings .aiPair{display:block}
- #aiMeter{padding:6px 9px;gap:4px 9px}
- #aiMeter strong{font-size:15px}
+ .aiProviderMeter{padding:6px 9px;gap:4px 9px}
+ .aiProviderMeter strong{font-size:15px}
  #aiPanel :is(button,select){padding:8px;font-size:14px}
  #aiCapability,#aiNotice{font-size:11px}
  #aiPrompt{margin:3px 0}
 }
 @media(max-height:510px){
- #aiPanel #aiMeter,#aiNotice{display:none}
+ #aiPanel .aiProviderMeter,#aiNotice{display:none}
  #aiPrompt{height:44px}
 }
 .aiModes{display:flex;align-self:center;padding:4px;background:#eef3fa;border-radius:13px}
@@ -63,7 +63,23 @@
 @media(max-height:570px){
  #aiPanel .aiModes button{padding:4px 10px}
  #aiPanel .aiWelcome{padding:6px}
- #aiPanel #aiMeter{display:grid}
- #aiPanel #aiMeter :is(small,progress),#aiPanel #aiCapability{display:none}
- #aiPanel #aiMeter span{display:inline;margin-right:4px}
+ #aiPanel .aiProviderMeter{display:grid}
+ #aiPanel .aiProviderMeter :is(small,progress),#aiPanel #aiCapability{display:none}
+ #aiPanel .aiProviderMeter span{display:inline;margin-right:4px}
+}
+
+#aiSettings #aiQuick{display:block}
+#aiSettings .aiKeyBadge{display:inline-block;border-radius:6px;background:#edf3fa;color:#294879;font-size:11px;padding:2px 6px}
+.aiKeys{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:0 12px}
+#aiSettings [data-pool] summary{padding:5px 0}
+#aiOptions{display:grid;gap:7px}
+#aiCompact{display:none}
+@media(max-width:700px),(max-height:510px) and (max-width:1000px){
+ #aiCompact{display:flex;justify-content:space-between;align-items:center;gap:6px;min-height:42px;font-size:13px;background:#f0f5fc;color:#143561;overflow-wrap:anywhere}
+ #aiCompact:after{content:"設定・残り枠 ▾";white-space:nowrap;font-size:12px}
+ #aiCompact[aria-expanded=true]:after{content:"閉じる ▴"}
+ #aiCompact[aria-expanded=false]+#aiOptions{display:none}
+ #aiOptions{max-height:40dvh;overflow:auto;flex:none}
+ #aiPanel #aiOptions .aiProviderMeter{display:grid}
+ #aiPanel #aiOptions .aiProviderMeter :is(small,progress),#aiPanel #aiOptions #aiCapability{display:block}
 }

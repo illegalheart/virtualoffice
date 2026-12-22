@@ -4,22 +4,29 @@ function aiCapability(model,images){
  return !model.vision?'テキスト専用':images?'マルチモーダル ・ 画像＋文字':'画像対応 ・ 組織で画像OFF'
 }
 function aiBudgetUpdate({rev,budget}){
- const meter=$('aiMeter')
- if(!meter||+meter.dataset.rev!==rev)return
- meter.latest=budget
- const picture=meter.dataset.mode==='image'
- const {org,mine,daily,personal}=picture?budget.pics:budget
- const {date,estimate}=budget
- function line(label,used,limit){
-  return '<div><span>'+label+' 残り</span><strong>'+aiNumber(Math.max(0,limit-used))+'</strong> / '+aiNumber(limit)+
-   '<progress value="'+Math.max(0,limit-used)+'" max="'+limit+'" aria-label="'+label+'の残り"></progress></div>'
+ for(const meter of document.querySelectorAll('.aiProviderMeter')){
+  if(+meter.dataset.rev!==rev)continue
+  meter.latest=budget
+  const picture=meter.dataset.mode==='image',provider=meter.dataset.provider
+  const pool=picture?budget.pics:budget.pools?.[provider]
+  if(!pool)continue
+  const {org,mine,daily,personal,estimate}=pool
+  const {date}=budget
+  function line(label,used,limit){
+   return '<div><span>'+label+' 残り</span><strong>'+aiNumber(Math.max(0,limit-used))+'</strong> / '+aiNumber(limit)+
+    '<progress value="'+Math.max(0,limit-used)+'" max="'+limit+'" aria-label="'+label+'の残り"></progress></div>'
+  }
+  meter.innerHTML=line('組織共通',org,daily)+line('自分',mine,personal)+
+   '<small>'+esc(provider)+' ・ '+esc(date)+' ・ '+(picture?'枚／日':'トークン／日')+'（日本時間0時更新）'+(!picture&&estimate?' ・ 組織の予約／概算 '+aiNumber(estimate):'')+(!picture&&budget.legacy?.org?' ・ 本日限り切替前の共通使用分を含みます':'')+'</small>'
  }
- meter.innerHTML=line('組織共通',org,daily)+line('自分',mine,personal)+
-  '<small>'+esc(date)+' ・ '+(picture?'枚／日':'トークン／日')+'（日本時間0時更新）'+(!picture&&estimate?' ・ 組織の予約／概算 '+aiNumber(estimate):'')+'</small>'
 }
 async function aiSettings(){
  const cfg=await api('aiInfo',{admin:true})
- const keyFields=['Google','OpenAI'].map(name=>`<div><label>${name} APIキー <small>${cfg.environment.includes(name)?'環境変数で登録済み':cfg.keys.includes(name)?'登録済み':'未登録'}</small>
+ const providers=[...new Set(cfg.catalog.map(m=>m.provider))]
+ const hasKey=p=>cfg.environment.includes(p)||cfg.keys.includes(p)
+ const badge=p=>['Ollama','Cloudflare'].includes(p)?'追加キー不要':hasKey(p)?'キー登録済み':'APIキーが必要'
+ const active=p=>cfg.catalog.some(m=>m.provider===p&&cfg.models.includes(m.id))
+ const keyFields=providers.filter(p=>!['Ollama','Cloudflare'].includes(p)).map(name=>`<div><label>${name} APIキー <small>${cfg.environment.includes(name)?'環境変数で登録済み':cfg.keys.includes(name)?'登録済み':'未登録'}</small>
   <input type=password autocomplete=new-password data-key-provider="${name}" maxlength=512 ${cfg.environment.includes(name)?'disabled':''} placeholder="空欄なら変更なし"></label>
   ${cfg.keys.includes(name)?'<label><input type=checkbox data-remove="'+name+'"> 登録を削除</label>':''}</div>`).join('')
  modal('生成AIチャット設定',`<form id=aiSettings>
@@ -27,21 +34,27 @@ async function aiSettings(){
   <p>OFFにするとメニューを非表示にし、新規の送信を停止します。送信済みの処理は取り消せません。</p>
   <h3>許可するAI</h3>
   ${cfg.catalog.some(m=>m.provider==='Cloudflare')?'<button type=button id=aiQuick>Workers AI の会話モデルを選択</button>':''}
-  <small>${cfg.catalog.some(m=>m.provider==='Cloudflare')?'Workers AI 接続済み。Cloudflare のモデルはキー不要です。無料枠を超えた場合の扱いは契約プランによります。':cfg.catalog.some(m=>m.provider==='Ollama')?'Ollama 設定済み。サーバーで指定したモデルはキー不要です。':'Google または OpenAI のキーを下で登録できます。'}</small>
-  ${cfg.catalog.map(m=>'<label class=aiChoice><input type=checkbox data-model="'+m.id+'" '+(cfg.models.includes(m.id)?'checked':'')+'><span>'+esc(m.label)+'<small>'+m.provider+' ・ '+aiCapability(m,true)+'</small></span></label>').join('')}
+  <small>${cfg.catalog.some(m=>m.provider==='Cloudflare')?'Workers AI 接続済み。Cloudflare のモデルはキー不要です。無料枠を超えた場合の扱いは契約プランによります。':cfg.catalog.some(m=>m.provider==='Ollama')?'Ollama 設定済み。サーバーで指定したモデルはキー不要です。':'利用する提供元のキーを下で登録できます。'}</small>
+  ${cfg.catalog.map(m=>'<label class=aiChoice><input type=checkbox data-model="'+m.id+'" '+(cfg.models.includes(m.id)?'checked':'')+'><span>'+esc(m.label)+' <b class=aiKeyBadge>'+badge(m.provider)+'</b><small>'+m.provider+' ・ '+aiCapability(m,true)+'</small></span></label>').join('')}
   <label><input type=checkbox id=aiImages ${cfg.images?'checked':''}> 対応モデルで画像の送信を許可</label>
-  <details><summary>Google・OpenAI のAPIキー設定</summary>
+  <details><summary>外部AIのAPIキー設定</summary>
   <small>組織のAPIキーを登録します。登録後にキーの再表示はできません。各社のAPI利用料が発生する場合があります。</small>
-  <div class=aiPair>${keyFields}</div></details>
-  <h3>1日の利用枠</h3>
-  <div class=aiPair><label>組織共通<input type=number id=aiDaily required min=1000 max=1000000000 value="${cfg.daily}"></label>
-  <label>1人あたり<input type=number id=aiPersonal required min=1000 max=1000000000 value="${cfg.personal}"></label></div>
-  <div id=aiMeter data-rev="${cfg.rev}"></div>
-  ${cfg.catalog.some(m=>m.generate)?`<h3>画像生成の1日枠（枚）</h3>
+  <div class=aiKeys>${keyFields}</div></details>
+  <h3>提供元別の1日枠（トークン）</h3>
+  <small>ドットオフィス内の上限です。同じ提供元の会話モデルで入力と出力を合算し、日本時間0時に更新します。初期値は各社とも組織100,000、1人20,000です。提供元の請求上限は別途設定してください。</small>
+  ${providers.map(p=>{
+    const pool=cfg.budget.pools[p]
+    return `<details data-pool="${p}" ${p==='Cloudflare'||active(p)||hasKey(p)?'open':''}>
+    <summary>${p==='Cloudflare'?'Cloudflare Workers AI（標準）':p} ・ ${badge(p)}</summary>
+    ${p==='Cloudflare'?'<small>Cloudflareの無料枠はアカウント全体で1日10,000 Neurons（日本時間9時更新）。画像生成も消費します。固定のトークン数には換算できません。</small>':''}
+    <div class=aiPair><label>組織共通<input type=number name=daily required min=1000 max=1000000000 value="${pool.daily}"></label>
+    <label>1人あたり<input type=number name=personal required min=1000 max=1000000000 value="${pool.personal}"></label></div>
+    <div class=aiProviderMeter data-provider="${p}" data-rev="${cfg.rev}"></div></details>`
+  }).join('')}
+  ${cfg.catalog.some(m=>m.generate)?`<h3>Cloudflare ・ FLUX 画像生成の1日枠（枚）</h3>
   <div class=aiPair><label>組織共通<input type=number id=aiPicDaily required min=0 max=100000 value="${cfg.picDaily}"></label>
   <label>1人あたり<input type=number id=aiPicPersonal required min=0 max=100000 value="${cfg.picPersonal}"></label></div>
-  <small>本日 組織で${cfg.budget.pics.org}枚生成済み。画像生成はFLUXを許可した場合のみ選べます。</small><br>`:''}
-  <small>画像生成を除く全モデルの入力・出力を合算します。提供元の残高や請求上限とは異なります。料金制限は提供元でも設定してください。</small>
+  <div class=aiProviderMeter data-mode=image data-provider=Cloudflare data-rev="${cfg.rev}"></div>`:''}
   <div class=row><button type=button onclick="operations()">戻る</button><button class=primary>設定を保存</button></div>
  </form>`)
  aiBudgetUpdate(cfg)
@@ -50,12 +63,16 @@ async function aiSettings(){
    $('aiSettings').querySelector('[data-model="'+m.id+'"]').checked=true
  }
  const settingsForm=$('aiSettings')
+ settingsForm.addEventListener('invalid',e=>{
+  const details=e.target.closest('details')
+  if(details)details.open=true
+ },true)
  box.addEventListener('close',()=>settingsForm.querySelectorAll('input[type=password]').forEach(el=>el.value=''),{once:true})
  $('aiSettings').onsubmit=e=>{
   e.preventDefault()
   const form=e.currentTarget
   const values=(selector,attr)=>[...form.querySelectorAll(selector)].map(el=>el.dataset[attr])
-  const b={rev:cfg.rev,picDaily:Number($('aiPicDaily')?.value??20),picPersonal:Number($('aiPicPersonal')?.value??3),enabled:$('aiEnabled').checked,images:$('aiImages').checked,daily:+$('aiDaily').value,personal:+$('aiPersonal').value,
+  const b={rev:cfg.rev,picDaily:Number($('aiPicDaily')?.value??20),picPersonal:Number($('aiPicPersonal')?.value??3),enabled:$('aiEnabled').checked,images:$('aiImages').checked,limits:Object.fromEntries([...form.querySelectorAll('[data-pool]')].map(el=>[el.dataset.pool,{daily:+el.querySelector('[name=daily]').value,personal:+el.querySelector('[name=personal]').value}])),
    models:values('[data-model]:checked','model'),remove:values('[data-remove]:checked','remove'),
    keys:Object.fromEntries([...form.querySelectorAll('[data-key-provider]')].map(el=>[el.dataset.keyProvider,el.value.trim()]))}
   opRun(async()=>{
@@ -84,11 +101,13 @@ async function openAIChat(){
  const cfg=await api('aiInfo')
  const hasPictures=cfg.models.some(m=>m.generate),hasChat=cfg.models.some(m=>!m.generate)
  modal('✦ AIチャット',`<section id=aiPanel data-rev="${cfg.rev}">
+  <button id=aiCompact aria-expanded=false aria-controls=aiOptions></button>
+  <div id=aiOptions>
   ${hasPictures&&hasChat?'<div class=aiModes><button id=aiTalk>チャット</button><button id=aiDraw>画像を作成</button></div>':''}
   <div class=aiHeader><select id=aiModel aria-label="利用するAI">${cfg.models.map(m=>'<option value="'+m.id+'" '+(m.id===cfg.choice?'selected':'')+'>'+esc(m.provider+' / '+m.label)+'</option>').join('')}</select>
    <button id=aiClear>新しい会話</button></div>
-  <div id=aiCapability></div><div id=aiMeter data-rev="${cfg.rev}"></div>
-  <div id=aiThread role=log></div>
+  <div id=aiCapability></div><div id=aiMeter class=aiProviderMeter data-rev="${cfg.rev}"></div>
+  </div><div id=aiThread role=log></div>
   <small id=aiNotice></small>
   <form id=aiSend><div id=aiPreview hidden><img alt="送信予定の画像"><button type=button>画像を外す</button></div>
    <textarea rows=2 maxlength=4000 id=aiPrompt required aria-label="質問" placeholder="質問を入力（Ctrl＋Enterで送信）"></textarea>
@@ -96,6 +115,8 @@ async function openAIChat(){
     <small role=status id=aiStatus></small><button class=primary>送信</button></div>
   </form></section>`)
  const panel=$('aiPanel'),select=$('aiModel'),thread=$('aiThread'),form=$('aiSend'),input=$('aiPrompt'),status=$('aiStatus'),preview=$('aiPreview'),photo=$('aiFile'),attach=$('aiAttach'),clear=$('aiClear')
+ const compact=$('aiCompact')
+ compact.onclick=()=>compact.setAttribute('aria-expanded',compact.getAttribute('aria-expanded')!=='true')
  const model=()=>cfg.models.find(m=>m.id===select.value)
  const updateBudget=async()=>{
   if(!box.open||!panel.isConnected)return
@@ -117,6 +138,8 @@ async function openAIChat(){
   $('aiTalk')?.setAttribute('aria-pressed',!picture)
   $('aiDraw')?.setAttribute('aria-pressed',picture)
   const meter=$('aiMeter')
+  compact.textContent=m.provider+' / '+m.label
+  meter.dataset.provider=m.provider
   meter.dataset.mode=picture?'image':'chat'
   aiBudgetUpdate({rev:cfg.rev,budget:meter.latest})
   input.maxLength=picture?1000:4000
