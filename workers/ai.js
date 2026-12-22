@@ -11,14 +11,34 @@ function aiBudgetUpdate({rev,budget}){
   const pool=picture?budget.pics:budget.pools?.[provider]
   if(!pool)continue
   const {org,mine,daily,personal,estimate}=pool
-  const {date}=budget
+  const q=pool.requests,date=q?.date||budget.date
   function line(label,used,limit){
    return '<div><span>'+label+' 残り</span><strong>'+aiNumber(Math.max(0,limit-used))+'</strong> / '+aiNumber(limit)+
     '<progress value="'+Math.max(0,limit-used)+'" max="'+limit+'" aria-label="'+label+'の残り"></progress></div>'
   }
   meter.innerHTML=line('組織共通',org,daily)+line('自分',mine,personal)+
-   '<small>'+esc(provider)+' ・ '+esc(date)+' ・ '+(picture?'枚／日':'トークン／日')+'（日本時間0時更新）'+(!picture&&estimate?' ・ 組織の予約／概算 '+aiNumber(estimate):'')+(!picture&&budget.legacy?.org?' ・ 本日限り切替前の共通使用分を含みます':'')+'</small>'
+   '<small>'+esc(provider)+' ・ '+esc(date)+' ・ '+(picture?'枚／日':'トークン／日')+(q?'（米国太平洋時間0時更新）':'（日本時間0時更新）')+(!picture&&estimate?' ・ 組織の予約／概算 '+aiNumber(estimate):'')+(!picture&&budget.legacy?.org?' ・ 本日限り切替前の共通使用分を含みます':'')+'</small>'
+  if(q){
+   const label=q.plan==='free'?'無料設定':'有料・カスタム設定'
+   const low=Math.min(1-org/daily,1-mine/personal,q.cap?1-q.org/q.cap:1,q.perUser?1-q.mine/q.perUser:1)
+   meter.innerHTML+='<small>Gemini ・ '+label+' ・ 質問回数／日'+(q.plan==='free'&&!q.rpd?'（組織は暫定）':'')+'</small>'+
+    (q.cap?line('組織の回数',q.org,q.cap):'<span>組織 '+q.org+'回 ・ 制限なし</span>')+
+    (q.perUser?line('自分の回数',q.mine,q.perUser):'<span>自分 '+q.mine+'回 ・ 制限なし</span>')
+   if(low<=0.200001)meter.innerHTML+='<small class=aiQuotaAlert>'+(low<=0?'本日の上限に達しました。':'残り20％以下の枠があります。')+
+    (low<=0&&[...($('aiModel')?.options||[])].some(o=>o.value.startsWith('@cf/')&&!o.hidden)?'モデル選択からCloudflareに切り替えられます。':'')+'</small>'
+  }
  }
+}
+function geminiFields(q){
+ return `<div class=geminiPlan>
+ <label>Gemini の利用設定<select id=gemPlan><option value=free ${q.plan==='free'?'selected':''}>無料（標準）</option><option value=custom ${q.plan==='custom'?'selected':''}>有料・カスタム</option></select></label>
+ <small>ドットオフィス内の制限です。Googleの契約や課金設定は変わりません。</small>
+ <div class=aiPair><label><span id=gemLabel></span><input type=number min=1 max=100000000 id=gemRpd value="${q.rpd||''}"></label>
+ <label>1人の質問数／日<input type=number id=gemPersonal min=1 max=100000000 value="${q.perUser||''}"></label></div>
+ <small id=gemHelp></small>
+ <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noopener noreferrer">AI StudioでRPDを確認 ↗</a>
+ <button id=gemDefault type=button>無料の推奨値を適用</button>
+ </div><strong>トークン数／日</strong>`
 }
 async function aiSettings(){
  const cfg=await api('aiInfo',{admin:true})
@@ -44,12 +64,13 @@ async function aiSettings(){
   <h3>提供元別のAPIキーと1日枠（トークン）</h3>
   <small>組織のAPIキーを登録します。登録後にキーの再表示はできません。各社のAPI利用料が発生する場合があります。</small>
   <br>
-  <small>ドットオフィス内の上限です。同じ提供元の会話モデルで入力と出力を合算し、日本時間0時に更新します。初期値は各社とも組織100,000、1人20,000です。提供元の請求上限は別途設定してください。</small>
+  <small>ドットオフィス内の上限です。同じ提供元の会話モデルで入力と出力を合算し、Googleは米国太平洋時間0時、他は日本時間0時に更新します。提供元の請求上限は別途設定してください。</small>
   ${providers.map(p=>{
     const pool=cfg.budget.pools[p]
     return `<details data-pool="${p}" ${p==='Cloudflare'||active(p)||hasKey(p)?'open':''}>
     <summary>${p==='Cloudflare'?'Cloudflare Workers AI（標準）':p} ・ ${badge(p)}</summary>
     ${external.includes(p)?keyField(p):''}
+    ${p==='Google'?geminiFields(pool.requests):''}
     ${p==='Cloudflare'?'<small>Cloudflareの無料枠はアカウント全体で1日10,000 Neurons（日本時間9時更新）。画像生成も消費します。固定のトークン数には換算できません。</small>':''}
     <div class=aiPair><label>組織共通<input type=number name=daily required min=1000 max=1000000000 value="${pool.daily}"></label>
     <label>1人あたり<input type=number name=personal required min=1000 max=1000000000 value="${pool.personal}"></label></div>
@@ -67,6 +88,35 @@ async function aiSettings(){
    $('aiSettings').querySelector('[data-model="'+m.id+'"]').checked=true
  }
  const settingsForm=$('aiSettings')
+ const gem=$('gemPlan'),rpd=$('gemRpd'),per=$('gemPersonal')
+ const google=gem.closest('details')
+ const plans={}
+ let selected=gem.value
+ function showPlan(){
+  const free=gem.value==='free'
+  per.required=free
+  $('gemDefault').hidden=!free
+  $('gemLabel').textContent=free?'Google の上限（RPD）':'組織の質問数／日'
+  rpd.placeholder=free?'未入力は暫定20回':'空欄は制限なし'
+  per.placeholder=free?'20':'空欄は制限なし'
+  $('gemHelp').textContent=free?
+   (rpd.value?'組織は上限の90％（切り捨て、最低1回）で1日'+aiNumber(Math.max(1,Math.floor(+rpd.value*9/10)))+'回まで。':'RPD未入力の間は組織全体で暫定20回／日です。')+
+   '無料の推奨値は1人20回、組織100万・1人10万トークンです。':'組織・個人それぞれの上限を指定します。回数を空欄にするとその制限を外します。'
+ }
+ rpd.oninput=showPlan
+ gem.onchange=()=>{
+  plans[selected]=[rpd.value,per.value]
+  selected=gem.value
+  ;[rpd.value,per.value]=plans[selected]||(selected==='free'?['','20']:['',''])
+  showPlan()
+ }
+ $('gemDefault').onclick=()=>{
+  google.querySelector('[name=daily]').value=1000000
+  google.querySelector('[name=personal]').value=100000
+  per.value=20
+  showPlan()
+ }
+ showPlan()
  function showKey(p){
   const field=settingsForm.querySelector('[data-key-provider="'+p+'"]')
   field.closest('details').open=true
@@ -83,7 +133,7 @@ async function aiSettings(){
   e.preventDefault()
   const form=e.currentTarget
   const values=(selector,attr)=>[...form.querySelectorAll(selector)].map(el=>el.dataset[attr])
-  const b={rev:cfg.rev,picDaily:Number($('aiPicDaily')?.value??20),picPersonal:Number($('aiPicPersonal')?.value??3),enabled:$('aiEnabled').checked,images:$('aiImages').checked,limits:Object.fromEntries([...form.querySelectorAll('[data-pool]')].map(el=>[el.dataset.pool,{daily:+el.querySelector('[name=daily]').value,personal:+el.querySelector('[name=personal]').value}])),
+  const b={rev:cfg.rev,gemini:{plan:gem.value,rpd:+rpd.value,perUser:+per.value},picDaily:Number($('aiPicDaily')?.value??20),picPersonal:Number($('aiPicPersonal')?.value??3),enabled:$('aiEnabled').checked,images:$('aiImages').checked,limits:Object.fromEntries([...form.querySelectorAll('[data-pool]')].map(el=>[el.dataset.pool,{daily:+el.querySelector('[name=daily]').value,personal:+el.querySelector('[name=personal]').value}])),
    models:values('[data-model]:checked','model'),remove:values('[data-remove]:checked','remove'),
    keys:Object.fromEntries([...form.querySelectorAll('[data-key-provider]')].map(el=>[el.dataset.keyProvider,el.value.trim()]))}
   const missing=external.find(p=>!cfg.environment.includes(p)&&(!cfg.keys.includes(p)||b.remove.includes(p))&&!b.keys[p]&&cfg.catalog.some(m=>m.provider===p&&b.models.includes(m.id)))
@@ -140,7 +190,14 @@ async function openAIChat(){
    if(box.open&&panel.isConnected)aiBudgetUpdate(fresh)
   }catch{}
  }
- const midnight=setTimeout(updateBudget,86400000-(Date.now()+9*3600000)%86400000+1000)
+ let midnight
+ function scheduleReset(){
+  const now=Date.now()
+  const hours=[7,8,15] // Pacific midnight in daylight/standard time, then JST midnight (UTC)
+  const delay=Math.min(...hours.map(h=>(h*3600000-now%86400000+86400000)%86400000))
+  midnight=setTimeout(()=>{if(box.open&&panel.isConnected){updateBudget();scheduleReset()}},delay+1000)
+ }
+ scheduleReset()
  window.addEventListener('online',updateBudget)
  const md=aiMarkdown(),temp=$('aiTemp'),download=$('aiExport'),archive=$('aiHistory')
  let turns=[],image='',current=select.value,saved=null,readOnly=false,answerLabel=''
@@ -175,6 +232,8 @@ async function openAIChat(){
   photo.disabled=attach.hidden
   $('aiCapability').textContent=m.provider+' ・ '+aiCapability(m,cfg.images)+(picture?'':m.context?' ｜ モデル上限 '+aiNumber(m.context)+' トークン':' ｜ 上限はサーバー設定によります')
   $('aiNotice').textContent=picture?'今回の指示だけをCloudflareに送信します。閉じる前に画像を保存してください。':m.provider+' に直近6往復のテキスト、質問、今回の添付だけを送信します。機密情報は入力しないでください。'
+  if(m.provider==='Google'&&meter.latest.pools.Google.requests.plan==='free')
+   $('aiNotice').textContent='Gemini 無料設定 ・ 入力内容が製品改善に使われる場合があります。機密情報は入力しないでください。'
   thread.innerHTML=picture?'<div class=aiWelcome><strong>どんな画像を作りますか？</strong><p>イメージを文章で伝えると、1回につき1枚生成します。</p></div>':'<div class=aiWelcome><strong>何をお手伝いしましょうか？</strong><p>'+(temp.checked?'一時チャットです。履歴には保存されません。':'自分専用の履歴に文章を自動保存します。画像は保存しません。')+'</p><small>残り枠は組織が設定した本日の利用枠です。提供元の契約残高とは異なります。</small></div>'
   const ideas=picture?['オフィスのドット絵','新製品のポスター','資料の背景']:['文章を整える','アイデアを出す','会議メモを要約']
   const prompts=picture?['朝日が差す観葉植物のあるオフィスを精細なドット絵で描いてください。','新製品のポスターを作成。商品は','青と白を基調に、会議資料の背景に使える控えめな抽象画。文字なし。']:['以下の文章を丁寧で簡潔なビジネス文に整えてください。\n','次のテーマで、すぐ試せるアイデアを5つ提案してください。\n','以下の会議メモから決定事項、担当者、次の作業を整理してください。\n']
@@ -285,6 +344,13 @@ async function openAIChat(){
    aiBudgetUpdate({rev:cfg.rev,budget:r.budget})
   }catch(err){
    mine.remove();status.textContent=err.message
+   if(!turns.length){
+    const notice=document.createElement('div')
+    notice.className='aiWelcome'
+    notice.textContent='送信できませんでした。入力内容はそのまま残っています。'
+    thread.replaceChildren(notice)
+   }
+   if(/枠が不足|質問回数に達し/.test(err.message))compact.setAttribute('aria-expanded','true')
    if(panel.isConnected&&box.open)try{aiBudgetUpdate(await api('aiInfo'))}catch{}
   }finally{busy(false)}
  }

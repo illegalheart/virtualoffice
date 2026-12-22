@@ -117,3 +117,7 @@
 .aiTable :is(th,td){border:1px solid #d1ddec;padding:6px 10px;min-width:5em}
 .aiTable th{background:#edf4ff}
 @media(max-width:600px){#aiArchive section button:first-child{flex-basis:100%}}
+.geminiPlan{padding:4px 12px 12px;margin:10px 0;border-radius:12px;background:#f1f6ff}
+.geminiPlan :is(select,small){display:block;width:100%;margin:5px 0}
+.geminiPlan a{display:block;font-size:13px;color:#214895;padding:8px 0}
+.aiProviderMeter .aiQuotaAlert{color:#893609;background:#fff2d8;border-radius:6px;padding:6px}

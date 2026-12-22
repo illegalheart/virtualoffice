@@ -58,6 +58,7 @@ const fail = (s = "入力内容を確認してください") => { throw new Erro
 const check = (v, s) => { if (!v) fail(s); };
 const str = (v, n) => { check(typeof v === "string" && v.length <= n); return v.trim(); };
 const num = (v, n) => { check(Number.isInteger(v) && v >= 0 && v < n); return v; };
+const pacificDay = new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Los_Angeles",year:"numeric",month:"2-digit",day:"2-digit"});
 const day = () => new Date(Date.now() + 32400000).toISOString().slice(0, 10);
 const cookie = (name, v, seconds) =>
   name + "=" + v + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + seconds + "; Secure";
@@ -206,6 +207,7 @@ export class Office {
       "mail_daily(day TEXT PRIMARY KEY,n INTEGER)",
       "ai_policy(id INTEGER PRIMARY KEY,body TEXT)",
       "ai_keys(provider TEXT PRIMARY KEY,iv TEXT,cipher TEXT)",
+      "ai_gemini(date TEXT,uid INTEGER,used INTEGER,estimated INTEGER,requests INTEGER,PRIMARY KEY(date,uid))",
       "ai_tokens(date TEXT,provider TEXT,uid INTEGER,used INTEGER,estimated INTEGER,PRIMARY KEY(date,provider,uid))",
       "ai_usage(date TEXT,uid INTEGER,used INTEGER,estimated INTEGER,PRIMARY KEY(date,uid))",
       "ai_pics(date TEXT,uid INTEGER,used INTEGER,PRIMARY KEY(date,uid))",
@@ -258,12 +260,27 @@ export class Office {
     return this.cachedAI=row?JSON.parse(row.body):{enabled:false,rev:0,models:[],daily:100000,personal:20000,images:true,picDaily:20,picPersonal:3};
   }
   aiLimits(cfg){
-    return Object.fromEntries(["Cloudflare","Ollama",...this.aiProviders()].map(p=>[p,cfg.limits?.[p]??{daily:cfg.daily,personal:cfg.personal}]));
+    const limits=Object.fromEntries(["Cloudflare","Ollama",...this.aiProviders()].map(p=>[p,cfg.limits?.[p]??{daily:cfg.daily,personal:cfg.personal}]));
+    if(!cfg.gemini&&!cfg.models.includes("gemini-3.1-flash-lite")&&limits.Google.daily===100000&&limits.Google.personal===20000)
+      limits.Google={daily:1000000,personal:100000};
+    return limits;
+  }
+  geminiPlan(cfg){
+    return cfg.gemini??{plan:"free",rpd:0,perUser:20};
+  }
+  geminiQuota(g){
+    // The provider does not report this project's RPD in inference responses.
+    if(g.plan==="free")return g.rpd?Math.max(1,Math.floor(g.rpd*9/10)):20;
+    return g.rpd;
   }
   aiProviders(){return ["Google","OpenAI","Anthropic","DeepSeek","Mistral"]}
   aiLedger(cfg){
     const date=day(),limits=this.aiLimits(cfg);
     const totals=new Map(),personal=new Map();
+    const g=this.geminiPlan(cfg),pt=pacificDay.format(Date.now());
+    const byUser=new Map(this.all("SELECT * FROM ai_gemini WHERE date=?",pt).map(r=>[r.uid,r]));
+    const sum={used:0,estimated:0,requests:0};
+    for(const row of byUser.values())for(const k of Object.keys(sum))sum[k]+=row[k];
     // Old records have no provider. Include them only until the JST rollover.
     const rows=this.all("SELECT provider,uid,used,estimated FROM ai_tokens WHERE date=? UNION ALL SELECT 'legacy',uid,used,estimated FROM ai_usage WHERE date=? UNION ALL SELECT 'pics',uid,used,0 FROM ai_pics WHERE date=?",date,date,date);
     for(const r of rows){
@@ -278,6 +295,9 @@ export class Office {
         const v=usage(p);
         pools[p]={...limit,org:v.org+legacy.org,mine:v.mine+legacy.mine,estimate:v.estimate+legacy.estimate};
       }
+      const mine=byUser.get(uid),google=pools.Google;
+      google.org+=sum.used;google.mine+=mine?.used||0;google.estimate+=sum.estimated;
+      google.requests={...g,date:pt,cap:this.geminiQuota(g),org:sum.requests,mine:mine?.requests||0};
       return {date,pools,legacy,pics:{...usage("pics"),daily:cfg.picDaily,personal:cfg.picPersonal}};
     };
   }
@@ -332,6 +352,9 @@ export class Office {
       limits[p]={daily,personal};
     }
     const {daily,personal}=limits.Cloudflare;
+    const setting=b.gemini??this.geminiPlan(this.aiPolicy());
+    const gemini={plan:setting.plan,rpd:num(setting.rpd,100000001),perUser:num(setting.perUser,100000001)};
+    check(["free","custom"].includes(gemini.plan)&&(gemini.plan==="free"?gemini.perUser>0:!gemini.rpd||gemini.perUser<=gemini.rpd),"Gemini の質問回数を確認してください");
     for(const provider of this.aiProviders()){
       const value=str(b.keys?.[provider]??"",512);
       check(!value||!this.aiEnv(provider),"環境変数で登録済みです");
@@ -345,14 +368,14 @@ export class Office {
     this.aiGuard(uid,sid,b.rev);admin();
     const picDaily=num(b.picDaily??20,100001),picPersonal=num(b.picPersonal??3,100001);
     check(picPersonal<=picDaily&&(!b.enabled||!catalog.some(m=>m.generate&&b.models.includes(m.id))||picPersonal>0),"画像生成枠は1枚以上、組織枠以下で設定してください");
-    const cfg={enabled:b.enabled,rev:b.rev+1,models:b.models,limits,daily,personal,images:b.images,picDaily,picPersonal};
+    const cfg={enabled:b.enabled,rev:b.rev+1,models:b.models,gemini,limits,daily,personal,images:b.images,picDaily,picPersonal};
     this.ctx.storage.transactionSync(()=>{
       for(const provider of remove)this.run("DELETE FROM ai_keys WHERE provider=?",provider);
       for(const row of keys)this.run("INSERT OR REPLACE INTO ai_keys VALUES(?,?,?)",...row);
       for(const m of catalog)if(cfg.enabled&&cfg.models.includes(m.id)&&!["Cloudflare","Ollama"].includes(m.provider)&&!this.aiEnv(m.provider))
         check(this.one("SELECT provider FROM ai_keys WHERE provider=?",m.provider),"選択したAIのキーを登録してください");
       this.run("INSERT OR REPLACE INTO ai_policy VALUES(1,?)",JSON.stringify(cfg));
-      this.record(uid,"生成AI設定 "+(cfg.enabled?"有効":"無効")+" ・ "+cfg.models.join(",")+" ・ 日次枠 "+JSON.stringify(limits));
+      this.record(uid,"生成AI設定 "+(cfg.enabled?"有効":"無効")+" ・ "+cfg.models.join(",")+" ・ 日次枠 "+JSON.stringify(limits)+" Gemini "+JSON.stringify(gemini));
     });
     this.cachedAI=cfg;
     this.broadcast();
@@ -456,11 +479,12 @@ export class Office {
     const key=cloud||local?null:this.aiEnv(model.provider)||await this.aiKey(model.provider);
     this.aiGuard(uid,sid,cfg.rev);
     // Reserve in one synchronous section before awaiting the provider. A failed
-    // connection with unknown billing retains the reservation for this JST day.
+    // Gemini counts attempts separately, so release token holds on transport failures.
     const {date,pools}=this.aiBudget(uid,cfg),budget=pools[model.provider];
     const input=size+(image?4096:0);
     const limit=Math.min(2048,budget.daily-budget.org-input,budget.personal-budget.mine-input);
-    check(limit>=256,"本日の残り枠が不足しています。短い質問か新しい会話をお試しください");
+    const orgLeft=budget.daily-budget.org,myLeft=budget.personal-budget.mine;
+    check(limit>=256,model.provider+" の"+(myLeft<=orgLeft?"個人":"組織")+"枠が不足しています。残り"+Math.max(0,Math.min(orgLeft,myLeft))+"、送信に最低"+(input+256)+"トークン必要です。設定・残り枠をご確認ください");
     const reserve=input+limit;
     const google=model.provider==="Google",claude=model.provider==="Anthropic";
     let url,payload;
@@ -492,7 +516,12 @@ export class Office {
     }
     this.run("DELETE FROM ai_usage WHERE date<?",date);
     this.run("DELETE FROM ai_tokens WHERE date<?",date);
-    this.run("INSERT INTO ai_tokens VALUES(?,?,?,?,?) ON CONFLICT(date,provider,uid) DO UPDATE SET used=used+excluded.used,estimated=estimated+excluded.estimated",date,model.provider,uid,reserve,reserve);
+    if(google){
+      const q=budget.requests;
+      check((!q.cap||q.org<q.cap)&&(!q.perUser||q.mine<q.perUser),"Gemini の本日の質問回数に達しました");
+      this.run("DELETE FROM ai_gemini WHERE date<?",q.date);
+      this.run("INSERT INTO ai_gemini VALUES(?,?,?,?,1) ON CONFLICT(date,uid) DO UPDATE SET used=used+excluded.used,estimated=estimated+excluded.estimated,requests=requests+1",q.date,uid,reserve,reserve);
+    }else this.run("INSERT INTO ai_tokens VALUES(?,?,?,?,?) ON CONFLICT(date,provider,uid) DO UPDATE SET used=used+excluded.used,estimated=estimated+excluded.estimated",date,model.provider,uid,reserve,reserve);
     this.run("INSERT OR REPLACE INTO ai_choice VALUES(?,?)",uid,model.id);
     this.aiNotify();
     let charge=reserve,estimated=reserve,answer="",reason="";
@@ -502,10 +531,14 @@ export class Office {
       else if(claude){headers["x-api-key"]=key;headers["anthropic-version"]="2023-06-01"}
       else if(key)headers.Authorization="Bearer "+key;
       const res=cloud?Response.json(await this.env.AI.run(model.id,payload)):
-        await fetch(url,{method:"POST",headers,body:JSON.stringify(payload),redirect:"error",signal:AbortSignal.timeout(45000)});
+        await timeoutFetch(url,{method:"POST",headers,body:JSON.stringify(payload),redirect:"manual"},45000);
       if(!res.ok){
-        if([400,401,403,404,413,422,429].includes(res.status))charge=estimated=0;
+        if(google||[400,401,403,404,413,422,429].includes(res.status))charge=estimated=0;
         reason=res.status===429?"提供元の利用制限に達しました":"提供元に接続できません。管理者に設定をご確認ください";
+        if(google){
+          const codes={400:"APIキーまたは入力内容を確認してください",401:"APIキーを確認してください",403:"APIキーの権限・利用地域を確認してください",404:"このキーではモデルを利用できません",429:"Googleの利用上限です。AI Studioで制限を確認してください",503:"混雑しています。しばらくしてから再試行してください"};
+          reason="Gemini ("+res.status+") "+(codes[res.status]||"Googleから正常な応答がありません");
+        }
       }else{
         const r=await res.json();
         const used=claude?r.usage?.input_tokens+r.usage?.output_tokens+(r.usage?.cache_read_input_tokens||0)+(r.usage?.cache_creation_input_tokens||0):local?r.prompt_eval_count+r.eval_count:google?r.usageMetadata?.totalTokenCount:r.usage?.total_tokens??(r.usage?.prompt_tokens+r.usage?.completion_tokens);
@@ -513,9 +546,15 @@ export class Office {
         answer=claude?r.content?.filter(c=>c.type==="text").map(c=>c.text).join(""):local?r.message?.content:google?r.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||"").join(""):(r.choices?.[0]?.message?.content??r.response);
         if(typeof answer!=="string"||!answer.trim())reason="回答がありません。質問や利用枠をご確認ください";
       }
-    }catch{reason="通信結果を確認できないため、予約分を概算で計上しました"}
+    }catch(err){
+      if(google){
+        charge=estimated=0;
+        reason=err.name==="AbortError"?"Gemini の応答がタイムアウトしました":err.name==="SyntaxError"?"Gemini の応答を読み取れませんでした":"Gemini との通信に失敗しました。時間をおいて再試行してください";
+      }else reason="通信結果を確認できないため、予約分を概算で計上しました";
+    }
     finally{
-      this.run("UPDATE ai_tokens SET used=used+?,estimated=estimated+? WHERE date=? AND provider=? AND uid=?",charge-reserve,estimated-reserve,date,model.provider,uid);
+      if(google)this.run("UPDATE ai_gemini SET used=used+?,estimated=estimated+? WHERE date=? AND uid=?",charge-reserve,estimated-reserve,budget.requests.date,uid);
+      else this.run("UPDATE ai_tokens SET used=used+?,estimated=estimated+? WHERE date=? AND provider=? AND uid=?",charge-reserve,estimated-reserve,date,model.provider,uid);
       this.aiNotify();
     }
     this.aiGuard(uid,sid,cfg.rev);
