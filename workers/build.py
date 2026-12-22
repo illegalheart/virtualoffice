@@ -352,6 +352,15 @@ def build_assets():
         app=app.replace(old,new)
     app=resource("mail.js")+chr(10)+app
     app=resource("signin.js")+"\n"+app
+    app=resource("layout.js")+"\n"+app
+    for old,new in [
+        ("refreshCollab()\n const previous", "refreshCollab()\n layoutRender()\n const previous"),
+        ("pick=i\n render()\n const stage", "pick=i\n render()\n layoutDetail()\n const stage"),
+        ("modal('自分の設定',roleBadge(x)+", "modal('自分の設定',roleBadge(x)+opBtn('画面デザイン','layoutSettings()')+"),
+        ("await update();document.body.classList.remove('locked');","await update();document.body.classList.remove('locked');setupLayout();"),
+    ]:
+        assert app.count(old)==1,old
+        app=app.replace(old,new)
     icons = {}
     for name in ("favicon.ico", "apple-touch-icon.png"):
         with open(os.path.join(ROOT, "art", name), "rb") as f:
@@ -359,6 +368,8 @@ def build_assets():
     # A new catalog needs a new script URL even behind a caching proxy.
     page = open(os.path.join(TEAM, "index.html"), encoding="utf-8").read()
     version = hashlib.sha256(app.encode()).hexdigest()[:16]
+    css_version = hashlib.sha256(resource("layout.css").encode()).hexdigest()[:16]
+    page = page.replace("href=style.css>", f'href="style.css?v={css_version}">')
     assert page.count("src=app.js>") == 1
     page = page.replace("src=app.js>", f'src="app.js?v={version}">')
     return {
@@ -369,7 +380,7 @@ def build_assets():
         "app.js": app,
         "desktop-atlas": "data:image/webp;base64," + base64.b64encode(atlas).decode("ascii"),
         "visitor.html": resource("visitor.html"),
-        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css") + resource("operations.css") + resource("desktop.css") + resource("extras.css"),
+        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css") + resource("operations.css") + resource("desktop.css") + resource("extras.css") + resource("layout.css"),
     }
 
 
