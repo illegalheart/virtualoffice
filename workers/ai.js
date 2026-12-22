@@ -26,26 +26,30 @@ async function aiSettings(){
  const hasKey=p=>cfg.environment.includes(p)||cfg.keys.includes(p)
  const badge=p=>['Ollama','Cloudflare'].includes(p)?'追加キー不要':hasKey(p)?'キー登録済み':'APIキーが必要'
  const active=p=>cfg.catalog.some(m=>m.provider===p&&cfg.models.includes(m.id))
- const keyFields=providers.filter(p=>!['Ollama','Cloudflare'].includes(p)).map(name=>`<div><label>${name} APIキー <small>${cfg.environment.includes(name)?'環境変数で登録済み':cfg.keys.includes(name)?'登録済み':'未登録'}</small>
-  <input type=password autocomplete=new-password data-key-provider="${name}" maxlength=512 ${cfg.environment.includes(name)?'disabled':''} placeholder="空欄なら変更なし"></label>
-  ${cfg.keys.includes(name)?'<label><input type=checkbox data-remove="'+name+'"> 登録を削除</label>':''}</div>`).join('')
+ const external=providers.filter(p=>!['Ollama','Cloudflare'].includes(p))
+ const keyField=name=>`<div><label>${name} APIキー <small>${cfg.environment.includes(name)?'環境変数で登録済み':cfg.keys.includes(name)?'登録済み':'未登録'}</small>
+  <input type=password autocomplete=new-password data-key-provider="${name}" maxlength=512 ${cfg.environment.includes(name)?'disabled':''} placeholder="${hasKey(name)?'空欄なら変更なし':'APIキーを貼り付け'}"></label>
+  ${cfg.keys.includes(name)?'<label><input type=checkbox data-remove="'+name+'"> 登録を削除</label>':''}</div>`
  modal('生成AIチャット設定',`<form id=aiSettings>
   <label class=aiToggle><input type=checkbox id=aiEnabled ${cfg.enabled?'checked':''}> 組織でAIチャットを使う</label>
   <p>OFFにするとメニューを非表示にし、新規の送信を停止します。送信済みの処理は取り消せません。</p>
+  <h3>APIキーの登録・変更</h3>
+  <div class=aiJumps>${external.map(p=>'<button type=button data-jump="'+p+'">'+p+' '+(hasKey(p)?'✓':'＋')+'</button>').join('')}</div>
+  <small>提供元を押すとキー入力欄に移動します。利用するモデルを選び、最後に「設定を保存」を押してください。</small>
   <h3>許可するAI</h3>
   ${cfg.catalog.some(m=>m.provider==='Cloudflare')?'<button type=button id=aiQuick>Workers AI の会話モデルを選択</button>':''}
   <small>${cfg.catalog.some(m=>m.provider==='Cloudflare')?'Workers AI 接続済み。Cloudflare のモデルはキー不要です。無料枠を超えた場合の扱いは契約プランによります。':cfg.catalog.some(m=>m.provider==='Ollama')?'Ollama 設定済み。サーバーで指定したモデルはキー不要です。':'利用する提供元のキーを下で登録できます。'}</small>
   ${cfg.catalog.map(m=>'<label class=aiChoice><input type=checkbox data-model="'+m.id+'" '+(cfg.models.includes(m.id)?'checked':'')+'><span>'+esc(m.label)+' <b class=aiKeyBadge>'+badge(m.provider)+'</b><small>'+m.provider+' ・ '+aiCapability(m,true)+'</small></span></label>').join('')}
   <label><input type=checkbox id=aiImages ${cfg.images?'checked':''}> 対応モデルで画像の送信を許可</label>
-  <details><summary>外部AIのAPIキー設定</summary>
+  <h3>提供元別のAPIキーと1日枠（トークン）</h3>
   <small>組織のAPIキーを登録します。登録後にキーの再表示はできません。各社のAPI利用料が発生する場合があります。</small>
-  <div class=aiKeys>${keyFields}</div></details>
-  <h3>提供元別の1日枠（トークン）</h3>
+  <br>
   <small>ドットオフィス内の上限です。同じ提供元の会話モデルで入力と出力を合算し、日本時間0時に更新します。初期値は各社とも組織100,000、1人20,000です。提供元の請求上限は別途設定してください。</small>
   ${providers.map(p=>{
     const pool=cfg.budget.pools[p]
     return `<details data-pool="${p}" ${p==='Cloudflare'||active(p)||hasKey(p)?'open':''}>
     <summary>${p==='Cloudflare'?'Cloudflare Workers AI（標準）':p} ・ ${badge(p)}</summary>
+    ${external.includes(p)?keyField(p):''}
     ${p==='Cloudflare'?'<small>Cloudflareの無料枠はアカウント全体で1日10,000 Neurons（日本時間9時更新）。画像生成も消費します。固定のトークン数には換算できません。</small>':''}
     <div class=aiPair><label>組織共通<input type=number name=daily required min=1000 max=1000000000 value="${pool.daily}"></label>
     <label>1人あたり<input type=number name=personal required min=1000 max=1000000000 value="${pool.personal}"></label></div>
@@ -63,6 +67,13 @@ async function aiSettings(){
    $('aiSettings').querySelector('[data-model="'+m.id+'"]').checked=true
  }
  const settingsForm=$('aiSettings')
+ function showKey(p){
+  const field=settingsForm.querySelector('[data-key-provider="'+p+'"]')
+  field.closest('details').open=true
+  field.closest('details').scrollIntoView({block:'center'})
+  if(!field.disabled)field.focus({preventScroll:true})
+ }
+ for(const btn of settingsForm.querySelectorAll('[data-jump]'))btn.onclick=()=>showKey(btn.dataset.jump)
  settingsForm.addEventListener('invalid',e=>{
   const details=e.target.closest('details')
   if(details)details.open=true
@@ -75,6 +86,8 @@ async function aiSettings(){
   const b={rev:cfg.rev,picDaily:Number($('aiPicDaily')?.value??20),picPersonal:Number($('aiPicPersonal')?.value??3),enabled:$('aiEnabled').checked,images:$('aiImages').checked,limits:Object.fromEntries([...form.querySelectorAll('[data-pool]')].map(el=>[el.dataset.pool,{daily:+el.querySelector('[name=daily]').value,personal:+el.querySelector('[name=personal]').value}])),
    models:values('[data-model]:checked','model'),remove:values('[data-remove]:checked','remove'),
    keys:Object.fromEntries([...form.querySelectorAll('[data-key-provider]')].map(el=>[el.dataset.keyProvider,el.value.trim()]))}
+  const missing=external.find(p=>!cfg.environment.includes(p)&&(!cfg.keys.includes(p)||b.remove.includes(p))&&!b.keys[p]&&cfg.catalog.some(m=>m.provider===p&&b.models.includes(m.id)))
+  if(b.enabled&&missing){showKey(missing);toast(missing+' のAPIキーを入力してください');return}
   opRun(async()=>{
    await api('aiSave',b)
    form.querySelectorAll('input[type=password]').forEach(el=>el.value='')
@@ -101,11 +114,13 @@ async function openAIChat(){
  const cfg=await api('aiInfo')
  const hasPictures=cfg.models.some(m=>m.generate),hasChat=cfg.models.some(m=>!m.generate)
  modal('✦ AIチャット',`<section id=aiPanel data-rev="${cfg.rev}">
+  <div class=aiTools><button id=aiHistory>履歴</button><button id=aiClear>＋ 新規</button><button id=aiExport disabled>↓ .md</button><label><input type=checkbox id=aiTemp>一時チャット</label></div>
+  <aside id=aiArchive hidden><div class=aiHeader><button>‹ 戻る</button><input type=search placeholder="会話名・本文で検索" aria-label="履歴を検索" maxlength=80></div><section></section></aside>
   <button id=aiCompact aria-expanded=false aria-controls=aiOptions></button>
   <div id=aiOptions>
   ${hasPictures&&hasChat?'<div class=aiModes><button id=aiTalk>チャット</button><button id=aiDraw>画像を作成</button></div>':''}
   <div class=aiHeader><select id=aiModel aria-label="利用するAI">${cfg.models.map(m=>'<option value="'+m.id+'" '+(m.id===cfg.choice?'selected':'')+'>'+esc(m.provider+' / '+m.label)+'</option>').join('')}</select>
-   <button id=aiClear>新しい会話</button></div>
+  </div>
   <div id=aiCapability></div><div id=aiMeter class=aiProviderMeter data-rev="${cfg.rev}"></div>
   </div><div id=aiThread role=log></div>
   <small id=aiNotice></small>
@@ -127,12 +142,23 @@ async function openAIChat(){
  }
  const midnight=setTimeout(updateBudget,86400000-(Date.now()+9*3600000)%86400000+1000)
  window.addEventListener('online',updateBudget)
- let turns=[],image='',current=select.value
+ const md=aiMarkdown(),temp=$('aiTemp'),download=$('aiExport'),archive=$('aiHistory')
+ let turns=[],image='',current=select.value,saved=null,readOnly=false,answerLabel=''
+ const discard=()=>!(image||input.value||(turns.length&&!saved))||confirm('未保存の内容を破棄しますか？')
+ download.onclick=()=>aiDownload(turns,answerLabel)
+ function tools(){
+  download.disabled=!turns.length||(!readOnly&&!!model().generate)
+  temp.disabled=!!turns.length||!!model().generate
+  temp.parentElement.hidden=!!model().generate&&!readOnly
+ }
+ temp.onchange=()=>{if(discard())reset();else temp.checked=!temp.checked}
  aiBudgetUpdate(cfg)
  function removePhoto(){image='';preview.hidden=true;preview.querySelector('img').removeAttribute('src');photo.value=''}
  function reset(){
   removePhoto();turns=[];input.value='';status.textContent=''
+  saved=null;readOnly=false;form.hidden=false
   const m=model()
+  answerLabel=m.label;tools()
   const picture=!!m.generate
   for(const option of select.options)option.hidden=!!cfg.models.find(item=>item.id===option.value).generate!==picture
   $('aiTalk')?.setAttribute('aria-pressed',!picture)
@@ -149,7 +175,7 @@ async function openAIChat(){
   photo.disabled=attach.hidden
   $('aiCapability').textContent=m.provider+' ・ '+aiCapability(m,cfg.images)+(picture?'':m.context?' ｜ モデル上限 '+aiNumber(m.context)+' トークン':' ｜ 上限はサーバー設定によります')
   $('aiNotice').textContent=picture?'今回の指示だけをCloudflareに送信します。閉じる前に画像を保存してください。':m.provider+' に直近6往復のテキスト、質問、今回の添付だけを送信します。機密情報は入力しないでください。'
-  thread.innerHTML=picture?'<div class=aiWelcome><strong>どんな画像を作りますか？</strong><p>イメージを文章で伝えると、1回につき1枚生成します。</p></div>':'<div class=aiWelcome><strong>何をお手伝いしましょうか？</strong><p>この会話は自分だけに表示されます。閉じると消えます。</p><small>残り枠は組織が設定した本日の利用枠です。提供元の契約残高とは異なります。</small></div>'
+  thread.innerHTML=picture?'<div class=aiWelcome><strong>どんな画像を作りますか？</strong><p>イメージを文章で伝えると、1回につき1枚生成します。</p></div>':'<div class=aiWelcome><strong>何をお手伝いしましょうか？</strong><p>'+(temp.checked?'一時チャットです。履歴には保存されません。':'自分専用の履歴に文章を自動保存します。画像は保存しません。')+'</p><small>残り枠は組織が設定した本日の利用枠です。提供元の契約残高とは異なります。</small></div>'
   const ideas=picture?['オフィスのドット絵','新製品のポスター','資料の背景']:['文章を整える','アイデアを出す','会議メモを要約']
   const prompts=picture?['朝日が差す観葉植物のあるオフィスを精細なドット絵で描いてください。','新製品のポスターを作成。商品は','青と白を基調に、会議資料の背景に使える控えめな抽象画。文字なし。']:['以下の文章を丁寧で簡潔なビジネス文に整えてください。\n','次のテーマで、すぐ試せるアイデアを5つ提案してください。\n','以下の会議メモから決定事項、担当者、次の作業を整理してください。\n']
   ideas.forEach((label,i)=>{
@@ -165,15 +191,33 @@ async function openAIChat(){
   select.value=cfg.models.find(m=>!!m.generate===(btn.id==='aiDraw')).id
   select.onchange()
  }
- clear.onclick=()=>{if(!turns.length&&!image&&!input.value||confirm('現在の会話を消去しますか？'))reset()}
+ clear.onclick=()=>{if(discard()){temp.checked=false;reset()}}
+ aiArchive(panel,cfg,(data,m)=>{
+  if(!discard())return false
+  if(m)current=select.value=m.id
+  temp.checked=false;reset()
+  saved={id:data.id,version:data.version};turns=data.turns
+  readOnly=!m;answerLabel=m?.label||data.model
+  if(readOnly){
+   form.hidden=true
+   compact.textContent='閲覧のみ'
+   $('aiNotice').textContent='現在利用できないモデルです。新規から別の会話を開始できます。'
+  }
+  thread.replaceChildren()
+  turns.forEach((text,i)=>bubble(i%2?answerLabel:'自分',text,i%2===0,false))
+  thread.scrollTop=thread.scrollHeight
+  tools()
+  return true
+ },id=>{if(saved?.id===id)reset()})
  select.onchange=()=>{
-  if((turns.length||image||input.value)&&!confirm('AIを変更すると現在の会話を消去します。変更しますか？')){select.value=current;return}
+  if(!discard()){select.value=current;return}
   current=select.value;reset()
  }
  preview.querySelector('button').onclick=removePhoto
  attach.onclick=()=>photo.click()
  function busy(state){
-  for(const el of [select,clear,...form.elements,...panel.querySelectorAll('.aiModes button')])el.disabled=state
+  for(const el of [select,clear,archive,temp,...form.elements,...panel.querySelectorAll('.aiModes button')])el.disabled=state
+  if(!state&&panel.isConnected)tools()
  }
  photo.onchange=async()=>{
   const file=photo.files[0]
@@ -183,12 +227,23 @@ async function openAIChat(){
   catch(e){status.textContent=e.message}
   finally{busy(false)}
  }
- function bubble(who,text,mine){
+ function bubble(who,text,mine,scroll=true){
   const el=document.createElement('article'),label=document.createElement('b'),content=document.createElement('div')
   if(mine)el.className='aiMine'
-  label.textContent=who;content.textContent=text
-  el.append(label,content);thread.append(el)
-  thread.scrollTop=thread.scrollHeight
+  label.textContent=who
+  if(mine)content.textContent=text
+  else if(text)aiRenderAnswer(md,content,text)
+  el.append(label,content)
+  if(text){
+   const actions=document.createElement('div')
+   actions.className='aiActions'
+   actions.append(aiCopy('コピー',()=>mine?text:aiPlain(content)))
+   if(!mine)actions.append(aiCopy('Markdownをコピー',()=>text))
+   else actions.append(aiAction('再利用',()=>{if(!input.disabled&&!readOnly&&(!input.value||confirm('入力欄を置き換えますか？'))){input.value=text;input.focus()}}))
+   el.append(actions)
+  }
+  thread.append(el)
+  if(scroll)thread.scrollTop=thread.scrollHeight
   return el
  }
  input.onkeydown=e=>{
@@ -197,7 +252,7 @@ async function openAIChat(){
  form.onsubmit=async e=>{
   e.preventDefault()
   const q=input.value.trim()
-  if(!q||input.disabled)return
+  if(!q||input.disabled||readOnly)return
   busy(true)
   if(!turns.length)thread.replaceChildren()
   const mine=bubble('自分',q,true)
@@ -206,7 +261,7 @@ async function openAIChat(){
   const history=turns.slice(-12)
   while(history.length&&new TextEncoder().encode(history.join('')+q).length>31000)history.splice(0,2)
   try{
-   const r=await api('aiAsk',{rev:cfg.rev,model:current,turns:model().generate?[q]:[...history,q],image:image.split(',')[1]})
+   const r=await api('aiAsk',{rev:cfg.rev,model:current,save:!temp.checked&&!model().generate,threadId:saved?.id,version:saved?.version,turns:model().generate?[q]:[...history,q],image:image.split(',')[1]})
    if(!box.open||!panel.isConnected)return
    if(r.image){
     turns=[q];input.value=''
@@ -219,9 +274,14 @@ async function openAIChat(){
     status.textContent='1枚生成しました'
     aiBudgetUpdate({rev:cfg.rev,budget:r.budget});return
    }
-   turns=[...history,q,r.answer];input.value='';removePhoto()
+   saved=r.saved
+   turns.push(q,r.answer);input.value='';removePhoto()
    bubble(model().label,r.answer,false)
-   status.textContent='今回 '+(r.estimated?'概算 ':'')+aiNumber(r.used)+' トークン'
+   if(!saved&&!temp.checked){
+    temp.checked=true
+    $('aiNotice').textContent='保存できませんでした。必要な内容を .md で保存してください。以降は一時チャットになります。'
+   }
+   status.textContent=(saved?'保存済み ・ ':'')+'今回 '+(r.estimated?'概算 ':'')+aiNumber(r.used)+' トークン'
    aiBudgetUpdate({rev:cfg.rev,budget:r.budget})
   }catch(err){
    mine.remove();status.textContent=err.message

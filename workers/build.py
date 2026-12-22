@@ -354,7 +354,7 @@ def build_assets():
     app=resource("signin.js")+"\n"+app
     app=app.replace("AbortSignal.timeout(10000)", "AbortSignal.timeout(op==='aiAsk'?55000:10000)")
     app=app.replace("else spacePacket(m)","else if(m.type==='aiBudget')aiBudgetUpdate(m);else spacePacket(m)")
-    app=resource("ai.js")+"\n"+app
+    app=resource("markdown-it-15.2.0.min.js")+"\n"+resource("ai-history.js")+"\n"+resource("ai.js")+"\n"+app
     app=resource("layout.js")+"\n"+app
     for old,new in [
         ("refreshCollab()\n const previous", "refreshCollab()\n layoutRender()\n const previous"),

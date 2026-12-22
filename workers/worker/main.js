@@ -209,6 +209,7 @@ export class Office {
       "ai_tokens(date TEXT,provider TEXT,uid INTEGER,used INTEGER,estimated INTEGER,PRIMARY KEY(date,provider,uid))",
       "ai_usage(date TEXT,uid INTEGER,used INTEGER,estimated INTEGER,PRIMARY KEY(date,uid))",
       "ai_pics(date TEXT,uid INTEGER,used INTEGER,PRIMARY KEY(date,uid))",
+      "ai_threads(uid INTEGER,id TEXT,model TEXT,title TEXT,updated INTEGER,pinned INTEGER,version INTEGER,body TEXT,PRIMARY KEY(uid,id))",
       "ai_choice(uid INTEGER PRIMARY KEY,model TEXT)",
       "vault(id INTEGER PRIMARY KEY,k TEXT)"
     ])this.run("CREATE TABLE IF NOT EXISTS "+schema);
@@ -390,6 +391,50 @@ export class Office {
     this.aiGuard(uid,sid,cfg.rev);
     return {image,budget:this.aiBudget(uid,cfg)};
   }
+  aiHistory(uid,b){
+    check(this.aiPolicy().enabled,"AIチャットは無効です");
+    if(b.action==="list"){
+      const q=str(b.q||"",80);
+      const columns="SELECT id,title,model,updated,pinned,version FROM ai_threads WHERE uid=?";
+      const order=" ORDER BY pinned DESC,updated DESC";
+      return {items:q?this.all(columns+" AND (instr(lower(title),lower(?)) OR instr(lower(body),lower(?)))"+order,uid,q,q):this.all(columns+order,uid)};
+    }
+    const id=str(b.id,64);
+    const row=this.one("SELECT * FROM ai_threads WHERE uid=? AND id=?",uid,id);
+    check(row,"会話が見つかりません");
+    if(b.action==="open")return {id,title:row.title,version:row.version,model:row.model,turns:JSON.parse(row.body)};
+    if(b.action==="rename"){
+      const title=str(b.title,60);check(title);
+      this.run("UPDATE ai_threads SET title=? WHERE uid=? AND id=?",title,uid,id);
+    }else if(b.action==="pin"){
+      this.run("UPDATE ai_threads SET pinned=? WHERE uid=? AND id=?",b.pinned===true?1:0,uid,id);
+    }else if(b.action==="delete"){
+      check(b.version===row.version,"更新されています。履歴を開き直してください");
+      this.run("DELETE FROM ai_threads WHERE uid=? AND id=?",uid,id);
+    }else check(false);
+    return {ok:true};
+  }
+  aiThreadCheck(uid,b){
+    if(!b.threadId){
+      check(this.one("SELECT count(*) n FROM ai_threads WHERE uid=?",uid).n<50,"履歴は50件までです。不要な会話を削除するか一時チャットを使ってください");
+      return [];
+    }
+    const row=this.one("SELECT body,model,version FROM ai_threads WHERE uid=? AND id=?",uid,str(b.threadId,64));
+    check(row&&row.version===b.version&&row.model===b.model,"会話が変更されました。履歴から開き直してください");
+    check(row.version<40,"40往復に達しました。新しい会話を始めてください");
+    return JSON.parse(row.body);
+  }
+  aiAppend(uid,b,question,answer){
+    // Recheck after inference so a concurrent append or delete cannot be overwritten.
+    const turns=this.aiThreadCheck(uid,b);
+    const id=b.threadId||crypto.randomUUID(),updated=Date.now();
+    turns.push(question,answer);
+    const version=turns.length/2,body=JSON.stringify(turns);
+    check(enc.encode(body).length<1000000);
+    if(b.threadId)this.run("UPDATE ai_threads SET updated=?,version=?,body=? WHERE uid=? AND id=?",updated,version,body,uid,id);
+    else this.run("INSERT INTO ai_threads VALUES(?,?,?,?,?,0,?,?)",uid,id,b.model,Array.from(question.replace(/\s+/g," ")).slice(0,36).join(""),updated,version,body);
+    return {id,version};
+  }
   async aiAsk(uid,sid,b){
     const cfg=this.aiPolicy(),model=this.aiCatalog().find(m=>m.id===b.model);
     check(cfg.enabled&&model&&cfg.models.includes(model.id),"許可されたAIを選択してください");
@@ -407,6 +452,7 @@ export class Office {
     const size=turns.reduce((n,v)=>n+enc.encode(v.content).length+24,64);
     check(size<=32000,"会話が長くなりました。新しい会話を開始してください");
     const cloud=model.provider==="Cloudflare",local=model.provider==="Ollama";
+    if(b.save===true)this.aiThreadCheck(uid,b);
     const key=cloud||local?null:this.aiEnv(model.provider)||await this.aiKey(model.provider);
     this.aiGuard(uid,sid,cfg.rev);
     // Reserve in one synchronous section before awaiting the provider. A failed
@@ -474,7 +520,13 @@ export class Office {
     }
     this.aiGuard(uid,sid,cfg.rev);
     check(!reason,reason);
-    return {answer:answer.slice(0,12000),used:charge,estimated:!!estimated,budget:this.aiBudget(uid,cfg)};
+    answer=answer.slice(0,12000);
+    let saved=null;
+    if(b.save===true){
+      try{saved=this.aiAppend(uid,b,b.turns.at(-1).trim(),answer)}
+      catch{ /* Keep the paid answer available for manual export. */ }
+    }
+    return {answer,saved,used:charge,estimated:!!estimated,budget:this.aiBudget(uid,cfg)};
   }
 
   devicePanel(uid,sid,b){
@@ -2414,6 +2466,7 @@ export class Office {
         return json(await this.relaySettings(uid,sid,b,origin,headers));
       }
       if(["mailSettings","mailSave","mailConfirm","mailOff","mailPause"].includes(op))return json(await this.mailSettings(uid,sid,b));
+      if(op==="aiHistory")return json(this.aiHistory(uid,b));
       if(op==="aiInfo")return json(this.aiInfo(uid,b.admin===true));
       if(op==="aiSave")return json(await this.aiSave(uid,sid,b));
       if(op==="aiAsk")return json(await this.aiAsk(uid,sid,b));
@@ -2478,6 +2531,7 @@ export class Office {
         this.run("DELETE FROM desk_notes WHERE dst=?",target);
         this.run("DELETE FROM private_names WHERE viewer=? OR target=?",target,target);
         this.clearMail(target);
+        this.run("DELETE FROM ai_threads WHERE uid=?",target);
         this.run("DELETE FROM mail_settings WHERE uid=?",target);
         this.run("DELETE FROM auth WHERE id=?", target);
         this.run("DELETE FROM office_roles WHERE uid=?", target);
