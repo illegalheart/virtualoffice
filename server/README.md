@@ -1,5 +1,7 @@
 # ドットオフィス 通常サーバー・Windows版
 
+Cloudflareなしで生成AIチャットを利用できます。標準OFFです。[生成AIの設定手順](../workers/OPERATIONS.md#生成aiチャット)に沿って管理画面でAPIキーを登録するか、サーバー側でOllamaを指定してください。
+
 ## ZIP で試す
 
 1. Node.js 22.20 以降の対応する LTS 版を用意し、ZIP を書き込み可能な専用フォルダに展開します。

@@ -15,7 +15,7 @@ const password=randomBytes(24).toString('hex'),setup=randomBytes(24).toString('h
 let proc,gate
 async function start(){
   proc=spawn(process.execPath,['server.cjs'],{cwd:import.meta.dirname,stdio:['ignore','pipe','inherit'],
-    env:{SystemRoot:process.env.SystemRoot||'',PORT:port,DATA_DIR:folder,PUBLIC_ORIGIN:origin,OFFICE_SETUP_CODE:setup,OFFICE_GATE_PASSWORD:password}})
+    env:{SystemRoot:process.env.SystemRoot||'',PORT:port,OFFICE_OLLAMA_MODEL:'local-test',OFFICE_GEMINI_API_KEY:'test-environment-key',DATA_DIR:folder,PUBLIC_ORIGIN:origin,OFFICE_SETUP_CODE:setup,OFFICE_GATE_PASSWORD:password}})
   const result=await Promise.race([once(proc.stdout,'data'),once(proc,'exit')])
   assert.match(String(result[0]),/Office listening/)
 }
@@ -60,6 +60,13 @@ try{
   new Function(await app.text())
   const owner=await register('owner',setup)
   const member=await register('member',(await json('invite',{g:0},owner)).code)
+  const ai=await json('aiInfo',{admin:true},owner)
+  assert.equal(ai.enabled,false)
+  assert.deepEqual(ai.environment,['Google'])
+  assert(ai.catalog.some(m=>m.id==='local:local-test'))
+  assert(!ai.catalog.some(m=>m.provider==='Cloudflare'))
+  assert(!JSON.stringify(ai).includes('test-environment-key'))
+  assert.equal((await api('aiInfo',{admin:true},member)).status,400)
   const a=await connect(owner),b=await connect(member)
   const wait=new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>reject(Error('WebSocket broadcast timeout')),5000)

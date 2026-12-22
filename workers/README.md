@@ -2,6 +2,8 @@
 
 通常サーバー版と画面・業務処理・認証・SQL を共有します。[通常サーバー版の説明](../server/README.md)と[運用管理](OPERATIONS.md)も参照してください。
 
+生成AIチャットは標準OFFです。[管理者向け接続手順](OPERATIONS.md#生成aiチャット)を参照してください。生成されるCloudflare用メタデータにはWorkers AIのAIバインディングを含めています。
+
 ## 構成
 
 - workers/build.py が team/ の画面と workers/ の各機能、デスクの小物画像を結合します。

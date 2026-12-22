@@ -59,6 +59,18 @@ const ctx = {
 }
 const env={
   RUNTIME:'node',
+  ...(/^[0-9a-f]{32}$/i.test(process.env.OFFICE_CF_ACCOUNT_ID||'')&&process.env.OFFICE_CF_AI_TOKEN?{
+    AI:{async run(model,payload){
+      const url='https://api.cloudflare.com/client/v4/accounts/'+process.env.OFFICE_CF_ACCOUNT_ID+'/ai/run/'+model
+      const res=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+process.env.OFFICE_CF_AI_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(45000)})
+      if(!res.ok)throw Error('Workers AI unavailable')
+      if(res.headers.get('content-type')?.includes('image/jpeg'))return {image:Buffer.from(await res.arrayBuffer()).toString('base64')}
+      const r=await res.json()
+      if(!r.success)throw Error('Workers AI unavailable')
+      return r.result
+    }}
+  }:{}),
+  ...Object.fromEntries(['OFFICE_GEMINI_API_KEY','OFFICE_OPENAI_API_KEY','OFFICE_OLLAMA_MODEL','OFFICE_OLLAMA_URL','OFFICE_OLLAMA_VISION'].map(name=>[name,process.env[name]])),
   RESEND_API_KEY:process.env.RESEND_API_KEY,
   MAIL_FROM:process.env.MAIL_FROM,
   MAIL_ORIGIN:process.env.MAIL_ORIGIN||origin,

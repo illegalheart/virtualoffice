@@ -689,6 +689,99 @@ eq("forged gate cookie 401", res.status, 401);
  await call("register",{email:"b@example.com",name:"Member",password,code});
  const member=session;
  {
+  const savedFetch=globalThis.fetch,secret="test-provider-key-12345678";
+  const policy={rev:0,enabled:true,images:true,models:["gpt-5.4-mini","o3-mini","gemini-3.1-flash-lite"],daily:10000,personal:8000};
+  const ask={rev:1,model:policy.models[0],turns:["private question"]};
+  let calls=0;
+  try{
+   globalThis.fetch=async (url,opts)=>{
+    calls++;
+    const body=JSON.parse(opts.body);
+    if(url.includes("googleapis.com")){
+     eq("AI Gemini provider authentication",opts.headers["x-goog-api-key"],secret);
+     eq("AI Gemini image content",body.contents[0].parts[0].inlineData.mimeType,"image/jpeg");
+     return Response.json({candidates:[{content:{parts:[{text:"gemini reply"}]}}],usageMetadata:{totalTokenCount:201}});
+    }
+    eq("AI direct provider",url,"https://api.openai.com/v1/chat/completions");
+    eq("AI OpenAI provider auth",opts.headers.Authorization,"Bearer "+secret);
+    eq("AI store disabled",body.store,false);
+    return Response.json({choices:[{message:{content:"private reply"}}],usage:{total_tokens:120}});
+   };
+   eq("AI default hidden",(await call("state")).aiEnabled,false);
+   eq("AI off blocks requests",await call("aiAsk",ask),400);
+   eq("AI admin only",await call("aiInfo",{admin:true}),400);
+   eq("AI member cannot configure",await call("aiSave",policy),400);
+   session=root;
+   eq("AI requires keys",await call("aiSave",policy),400);
+   eq("AI setup",(await call("aiSave",{...policy,keys:{OpenAI:secret,Google:secret}})).ok,true);
+   eq("AI key not returned",JSON.stringify(await call("aiInfo",{admin:true})).includes(secret),false);
+   eq("AI key sealed",lab.one("SELECT cipher FROM ai_keys WHERE provider='Google'").cipher.includes(secret),false);
+   session=member;
+   eq("AI restricted models",await call("aiAsk",{...ask,model:"unknown"}),400);
+   eq("AI text only rejects image",await call("aiAsk",{...ask,model:"o3-mini",image:"/9j/AAAA"}),400);
+   eq("AI no external calls on errors",calls,0);
+   const first=await call("aiAsk",ask);
+   eq("AI answer",first.answer,"private reply");
+   eq("AI counted",first.budget.mine,120);
+   eq("AI choice persists",(await call("aiInfo")).choice,ask.model);
+   session=root;
+   const next=await call("aiAsk",{...ask,model:policy.models[2],image:"/9j/AAAA"});
+   eq("AI pool and personal usage",[next.budget.org,next.budget.mine],[321,201]);
+   eq("AI no public conversation",JSON.stringify(await call("state")).includes("private question"),false);
+   eq("AI stale settings rejected",await call("aiSave",policy),400);
+   eq("AI update",(await call("aiSave",{...policy,images:false,rev:1,daily:3000,personal:3000})).ok,true);
+   eq("AI images revoked",await call("aiAsk",{...ask,rev:2,image:"/9j/AAAA"}),400);
+   let release,started;
+   const gate=new Promise(r=>started=r);
+   globalThis.fetch=async()=>{started();return new Promise(r=>release=r)};
+   const pending=call("aiAsk",{...ask,rev:2});
+   await gate;
+   session=member;
+   eq("AI reserved pool blocks overlap",await call("aiAsk",{...ask,rev:2,turns:["x".repeat(500)]}),400);
+   release(Response.json({},{status:429}));
+   eq("AI rate limited",await pending,400);
+   eq("AI failed reservation refunded",(await call("aiInfo")).budget.org,321);
+   globalThis.fetch=async()=>Response.json({choices:[{message:{content:"no usage"}}]});
+   const unknown=await call("aiAsk",{...ask,rev:2});
+   eq("AI estimate visible",unknown.estimated,true);
+   session=root;
+   await call("aiSave",{...policy,rev:2,enabled:false,remove:["Google","OpenAI"]});
+   eq("AI disabled and keys removed",(await call("aiInfo",{admin:true})).keys,[]);
+   eq("AI disabled after use",await call("aiAsk",{...ask,rev:3}),400);
+   const cloud="@cf/google/gemma-4-26b-a4b-it",flux="@cf/black-forest-labs/flux-1-schnell";
+   let generated=0;
+   lab.env.AI={run:async(id,payload)=>{
+    if(id===flux){generated++;return {image:"/9j/AAAA"}}
+    eq("Workers AI inline image",payload.messages[0].content[1].image_url.url,"data:image/jpeg;base64,/9j/AAAA");
+    return {response:"Image description",usage:{prompt_tokens:10,completion_tokens:3}};
+   }};
+   const setup={...policy,models:[cloud,flux],picPersonal:1,picDaily:1,rev:3};
+   eq("CF binding needs no key",(await call("aiSave",setup)).ok,true);
+   const vision=await call("aiAsk",{...ask,model:cloud,rev:4,image:"/9j/AAAA"});
+   eq("Workers AI token usage",vision.used,13);
+   const pic={model:flux,rev:4,turns:["sky"]};
+   eq("reject image as generator input",await call("aiAsk",{...pic,image:"fake"}),400);
+   eq("one image reserved",(await call("aiAsk",pic)).budget.pics.mine,1);
+   session=member;
+   eq("organization image quota enforced",await call("aiAsk",pic),400);
+   eq("no call past image limit",generated,1);
+   session=root;
+   delete lab.env.AI;
+   lab.env.OFFICE_OLLAMA_MODEL="example";
+   lab.env.OFFICE_GEMINI_API_KEY=secret;
+   eq("local and env models",(await call("aiSave",{...policy,rev:4,models:["local:example",policy.models[2]]})).ok,true);
+   globalThis.fetch=async(url,opts)=>{
+    eq("local endpoint",String(url),"http://127.0.0.1:11434/api/chat");
+    eq("no provider key sent locally",!!opts.headers.Authorization,false);
+    return Response.json({message:{content:"local"},prompt_eval_count:12,eval_count:9});
+   };
+   eq("local counts",(await call("aiAsk",{...ask,rev:5,model:"local:example"})).used,21);
+   await call("aiSave",{...policy,enabled:false,rev:5,models:[]});
+   delete lab.env.OFFICE_OLLAMA_MODEL;delete lab.env.OFFICE_GEMINI_API_KEY;
+  }finally{globalThis.fetch=savedFetch;session=member}
+ }
+
+ {
    const item={kind:119,x:10000,y:0,size:2},layout={wood:3,items:[item,{...item,x:1873}]};
    const save=(rev,items,wood=3)=>call("saveDesktop",{rev,layout:{wood,items}});
    eq("initial desktop",await call("desktop"),{rev:0,shared:false,layout:null});

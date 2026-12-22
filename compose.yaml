@@ -8,6 +8,13 @@ services:
       - "127.0.0.1:5186:5186"
     environment:
       - PUBLIC_ORIGIN
+      - OFFICE_CF_ACCOUNT_ID
+      - OFFICE_CF_AI_TOKEN
+      - OFFICE_OPENAI_API_KEY
+      - OFFICE_GEMINI_API_KEY
+      - OFFICE_OLLAMA_MODEL
+      - OFFICE_OLLAMA_URL
+      - OFFICE_OLLAMA_VISION
       - RESEND_API_KEY
       - MAIL_FROM
       - MAIL_ORIGIN

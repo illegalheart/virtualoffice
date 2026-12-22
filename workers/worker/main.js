@@ -204,6 +204,11 @@ export class Office {
       "mail_queue(k TEXT PRIMARY KEY,uid INTEGER,counts TEXT,g INTEGER,due INTEGER,tries INTEGER)",
       "mail_challenge(uid INTEGER PRIMARY KEY,salt TEXT,hash TEXT,exp INTEGER,tries INTEGER)",
       "mail_daily(day TEXT PRIMARY KEY,n INTEGER)",
+      "ai_policy(id INTEGER PRIMARY KEY,body TEXT)",
+      "ai_keys(provider TEXT PRIMARY KEY,iv TEXT,cipher TEXT)",
+      "ai_usage(date TEXT,uid INTEGER,used INTEGER,estimated INTEGER,PRIMARY KEY(date,uid))",
+      "ai_pics(date TEXT,uid INTEGER,used INTEGER,PRIMARY KEY(date,uid))",
+      "ai_choice(uid INTEGER PRIMARY KEY,model TEXT)",
       "vault(id INTEGER PRIMARY KEY,k TEXT)"
     ])this.run("CREATE TABLE IF NOT EXISTS "+schema);
     this.run("CREATE INDEX IF NOT EXISTS mail_due ON mail_queue(due)");
@@ -226,6 +231,212 @@ export class Office {
     }else if(now-d.last>=60000)this.run("UPDATE device SET last=? WHERE sid=?",now,sid);
     return d.ref;
   }
+  // Only server-controlled endpoints and model identifiers may receive credentials.
+  aiCatalog(){
+    const local=this.env.OFFICE_OLLAMA_MODEL;
+    return [
+      ...(this.env.AI?.run?[
+        {id:"@cf/black-forest-labs/flux-1-schnell",label:"FLUX.1 Schnell",provider:"Cloudflare",generate:true},
+        {id:"@cf/google/gemma-4-26b-a4b-it",label:"Gemma 4 26B",provider:"Cloudflare",vision:true,context:256000},
+        {id:"@cf/openai/gpt-oss-20b",label:"GPT-OSS 20B",provider:"Cloudflare",vision:false,context:128000}
+      ]:[]),
+      ...(local&&/^[a-zA-Z0-9_.:/-]{1,100}$/.test(local)?[{id:"local:"+local,label:local,provider:"Ollama",vision:this.env.OFFICE_OLLAMA_VISION==="1",context:0}]:[]),
+      {id:"gemini-3.1-flash-lite",label:"Gemini 3.1 Flash-Lite",provider:"Google",vision:true,context:1048576},
+      {id:"gpt-5.4-mini",label:"GPT-5.4 mini",provider:"OpenAI",vision:true,context:400000},
+      {id:"o3-mini",label:"o3-mini",provider:"OpenAI",vision:false,context:200000}
+    ];
+  }
+  aiPolicy(){
+    if(this.cachedAI)return this.cachedAI;
+    const row=this.one("SELECT body FROM ai_policy WHERE id=1");
+    return this.cachedAI=row?JSON.parse(row.body):{enabled:false,rev:0,models:[],daily:100000,personal:20000,images:true,picDaily:20,picPersonal:3};
+  }
+  aiBudget(uid,cfg=this.aiPolicy()){
+    const date=day();
+    const {org,mine,estimate}=this.one("SELECT coalesce(sum(used),0) org,coalesce(sum(CASE WHEN uid=? THEN used ELSE 0 END),0) mine,coalesce(sum(estimated),0) estimate FROM ai_usage WHERE date=?",uid,date);
+    const pics=this.one("SELECT coalesce(sum(used),0) org,coalesce(sum(CASE WHEN uid=? THEN used ELSE 0 END),0) mine FROM ai_pics WHERE date=?",uid,date);
+    return {date,daily:cfg.daily,personal:cfg.personal,org,mine,estimate,pics:{...pics,daily:cfg.picDaily,personal:cfg.picPersonal}};
+  }
+  aiEnv(provider){
+    return provider==="Google"?this.env.OFFICE_GEMINI_API_KEY:provider==="OpenAI"?this.env.OFFICE_OPENAI_API_KEY:undefined;
+  }
+  aiInfo(uid,admin=false){
+    const cfg=this.aiPolicy(),catalog=this.aiCatalog();
+    if(admin){
+      check(["master","admin"].includes(this.roleOf(uid)));
+      return {...cfg,catalog,environment:["Google","OpenAI"].filter(p=>this.aiEnv(p)),keys:this.all("SELECT provider FROM ai_keys").map(r=>r.provider),budget:this.aiBudget(uid,cfg)};
+    }
+    check(cfg.enabled,"組織のAIチャットは無効です");
+    const models=cfg.models.map(id=>catalog.find(m=>m.id===id)).filter(Boolean);
+    check(models.length,"このサーバーで利用できるモデルを管理者が選び直してください");
+    const saved=this.one("SELECT model FROM ai_choice WHERE uid=?",uid)?.model;
+    return {rev:cfg.rev,images:cfg.images,models,choice:models.find(m=>m.id===saved)?.id||models.find(m=>!m.generate)?.id||models[0]?.id,budget:this.aiBudget(uid,cfg)};
+  }
+  async aiKey(provider,value){
+    const decode=s=>Uint8Array.from(atob(s.replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0));
+    const secret=this.one("SELECT k FROM vault WHERE id=1").k;
+    const key=await crypto.subtle.importKey("raw",await crypto.subtle.digest("SHA-256",enc.encode("office-ai:"+secret)),"AES-GCM",false,["encrypt","decrypt"]);
+    const aad=enc.encode("office-ai:"+provider);
+    if(value){
+      const iv=crypto.getRandomValues(new Uint8Array(12));
+      const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:aad},key,enc.encode(value));
+      return [provider,b64url(iv),b64url(cipher)];
+    }
+    const row=this.one("SELECT * FROM ai_keys WHERE provider=?",provider);
+    check(row,"管理者に接続設定をご確認ください");
+    return new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:decode(row.iv),additionalData:aad},key,decode(row.cipher)));
+  }
+  aiGuard(uid,sid,rev){
+    const person=this.data.people[uid];
+    check(person&&!person.deleted&&!person.suspended&&this.one("SELECT uid FROM sessions WHERE sid=?",sid)?.uid===uid,"再ログインしてください");
+    check(this.aiPolicy().rev===rev,"設定が変更されました。画面を開き直してください");
+  }
+  async aiSave(uid,sid,b){
+    const admin=()=>check(["master","admin"].includes(this.roleOf(uid)),"管理者のみ設定できます");
+    admin();
+    this.throttle("aiConfig"+uid,15,60000);
+    const catalog=this.aiCatalog(),keys=[],remove=[];
+    check(typeof b.enabled==="boolean"&&typeof b.images==="boolean");
+    check(Array.isArray(b.models)&&b.models.length<=catalog.length&&new Set(b.models).size===b.models.length&&b.models.every(id=>catalog.some(m=>m.id===id)));
+    check(!b.enabled||b.models.length,"許可するモデルを選んでください");
+    const daily=num(b.daily,1000000001),personal=num(b.personal,1000000001);
+    check(personal>=1000&&daily>=personal,"個人枠は1,000以上、組織枠以下で設定してください");
+    for(const provider of ["Google","OpenAI"]){
+      const value=str(b.keys?.[provider]??"",512);
+      check(!value||!this.aiEnv(provider),"環境変数で登録済みです");
+      if(b.remove?.includes(provider)){
+        check(!value,"削除と登録は同時にできません");remove.push(provider);
+      }else if(value){
+        check(/^[!-~]{15,512}$/.test(value),"キーの形式をご確認ください");
+        keys.push(await this.aiKey(provider,value));
+      }
+    }
+    this.aiGuard(uid,sid,b.rev);admin();
+    const picDaily=num(b.picDaily??20,100001),picPersonal=num(b.picPersonal??3,100001);
+    check(picPersonal<=picDaily&&(!b.enabled||!catalog.some(m=>m.generate&&b.models.includes(m.id))||picPersonal>0),"画像生成枠は1枚以上、組織枠以下で設定してください");
+    const cfg={enabled:b.enabled,rev:b.rev+1,models:b.models,daily,personal,images:b.images,picDaily,picPersonal};
+    this.ctx.storage.transactionSync(()=>{
+      for(const provider of remove)this.run("DELETE FROM ai_keys WHERE provider=?",provider);
+      for(const row of keys)this.run("INSERT OR REPLACE INTO ai_keys VALUES(?,?,?)",...row);
+      for(const m of catalog)if(cfg.enabled&&cfg.models.includes(m.id)&&!["Cloudflare","Ollama"].includes(m.provider)&&!this.aiEnv(m.provider))
+        check(this.one("SELECT provider FROM ai_keys WHERE provider=?",m.provider),"選択したAIのキーを登録してください");
+      this.run("INSERT OR REPLACE INTO ai_policy VALUES(1,?)",JSON.stringify(cfg));
+      this.record(uid,"生成AI設定 "+(cfg.enabled?"有効":"無効")+" ・ "+cfg.models.join(",")+" ・ 組織枠 "+daily+" ・ 個人枠 "+personal);
+    });
+    this.cachedAI=cfg;
+    this.broadcast();
+    return {ok:true};
+  }
+  aiNotify(){
+    const cfg=this.aiPolicy();
+    if(!cfg.enabled)return;
+    const stat=this.aiBudget(-1,cfg);
+    const personal=new Map(this.all("SELECT uid,used FROM ai_usage WHERE date=?",stat.date).map(r=>[r.uid,r.used]));
+    const pictures=new Map(this.all("SELECT uid,used FROM ai_pics WHERE date=?",stat.date).map(r=>[r.uid,r.used]));
+    for(const ws of this.ctx.getWebSockets()){
+      const a=ws.deserializeAttachment();
+      if(!a||a.exp<=Date.now())continue;
+      const mine=personal.get(a.uid)||0,pics={...stat.pics,mine:pictures.get(a.uid)||0};
+      try{ws.send(JSON.stringify({type:"aiBudget",rev:cfg.rev,budget:{...stat,mine,pics}}))}catch{}
+    }
+  }
+  async aiGenerate(uid,sid,b,cfg,model){
+    check(!b.image&&Array.isArray(b.turns)&&b.turns.length===1,"画像生成には文章を1件指定してください");
+    const prompt=str(b.turns[0],1000);
+    check(prompt,"作成する画像を説明してください");
+    this.aiGuard(uid,sid,cfg.rev);
+    const {date,pics}=this.aiBudget(uid,cfg);
+    check(pics.org<pics.daily&&pics.mine<pics.personal,"本日の画像生成枠を使い切りました");
+    this.run("DELETE FROM ai_pics WHERE date<?",date);
+    this.run("INSERT INTO ai_pics VALUES(?,?,1) ON CONFLICT(date,uid) DO UPDATE SET used=used+1",date,uid);
+    this.aiNotify();
+    let image;
+    try{
+      const r=await this.env.AI.run(model.id,{prompt,steps:4});
+      image=r?.image;
+      if(typeof image!=="string"||!image.startsWith("/9j/")||image.length>6000000)throw Error();
+    }catch{
+      this.run("UPDATE ai_pics SET used=used-1 WHERE date=? AND uid=?",date,uid);
+      this.aiNotify();
+      fail("画像生成が完了しませんでした。接続設定、内容、提供元の制限を確認してください");
+    }
+    this.aiGuard(uid,sid,cfg.rev);
+    return {image,budget:this.aiBudget(uid,cfg)};
+  }
+  async aiAsk(uid,sid,b){
+    const cfg=this.aiPolicy(),model=this.aiCatalog().find(m=>m.id===b.model);
+    check(cfg.enabled&&model&&cfg.models.includes(model.id),"許可されたAIを選択してください");
+    check(b.rev===cfg.rev,"設定が変更されました。開き直してください");
+    this.throttle("aiAsk"+uid,12,60000);
+    if(model.generate)return this.aiGenerate(uid,sid,b,cfg,model);
+    const image=b.image||"";
+    if(image){
+      check(model.vision&&cfg.images,"このモデルでは画像を送れません");
+      check(typeof image==="string"&&image.length<=650000&&/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(image),"画像を小さくしてください");
+    }
+    check(Array.isArray(b.turns)&&b.turns.length<=13&&b.turns.length%2===1);
+    const turns=b.turns.map((v,i)=>({role:i%2?"assistant":"user",content:str(v,i%2?12000:4000)}));
+    check(turns.every(v=>v.content),"質問を入力してください");
+    const size=turns.reduce((n,v)=>n+enc.encode(v.content).length+24,64);
+    check(size<=32000,"会話が長くなりました。新しい会話を開始してください");
+    const cloud=model.provider==="Cloudflare",local=model.provider==="Ollama";
+    const key=cloud||local?null:this.aiEnv(model.provider)||await this.aiKey(model.provider);
+    this.aiGuard(uid,sid,cfg.rev);
+    // Reserve in one synchronous section before awaiting the provider. A failed
+    // connection with unknown billing retains the reservation for this JST day.
+    const budget=this.aiBudget(uid,cfg),date=budget.date;
+    const input=size+(image?4096:0);
+    const limit=Math.min(2048,cfg.daily-budget.org-input,cfg.personal-budget.mine-input);
+    check(limit>=256,"本日の残り枠が不足しています。短い質問か新しい会話をお試しください");
+    const reserve=input+limit;
+    const google=model.provider==="Google";
+    let url,payload;
+    if(local){
+      url=new URL("/api/chat",this.env.OFFICE_OLLAMA_URL||"http://127.0.0.1:11434");
+      check(["http:","https:"].includes(url.protocol)&&!url.username&&!url.password);
+      if(image)turns.at(-1).images=[image];
+      payload={model:this.env.OFFICE_OLLAMA_MODEL,messages:turns,stream:false,options:{num_predict:limit}};
+    }else if(google){
+      url="https://generativelanguage.googleapis.com/v1beta/models/"+model.id+":generateContent";
+      const contents=turns.map(v=>({role:v.role==="assistant"?"model":"user",parts:[{text:v.content}]}));
+      if(image)contents.at(-1).parts.unshift({inlineData:{mimeType:"image/jpeg",data:image}});
+      payload={contents,generationConfig:{maxOutputTokens:limit}};
+    }else{
+      url="https://api.openai.com/v1/chat/completions";
+      if(image)turns.at(-1).content=[{type:"text",text:turns.at(-1).content},{type:"image_url",image_url:{url:"data:image/jpeg;base64,"+image,detail:"low"}}];
+      payload=cloud?{messages:turns,max_tokens:limit}:{model:model.id,messages:turns,max_completion_tokens:limit,store:false};
+    }
+    this.run("DELETE FROM ai_usage WHERE date<?",date);
+    this.run("INSERT INTO ai_usage VALUES(?,?,?,?) ON CONFLICT(date,uid) DO UPDATE SET used=used+excluded.used,estimated=estimated+excluded.estimated",date,uid,reserve,reserve);
+    this.run("INSERT OR REPLACE INTO ai_choice VALUES(?,?)",uid,model.id);
+    this.aiNotify();
+    let charge=reserve,estimated=reserve,answer="",reason="";
+    try{
+      const headers={"content-type":"application/json"};
+      if(google)headers["x-goog-api-key"]=key;
+      else if(key)headers.Authorization="Bearer "+key;
+      const res=cloud?Response.json(await this.env.AI.run(model.id,payload)):
+        await fetch(url,{method:"POST",headers,body:JSON.stringify(payload),redirect:"error",signal:AbortSignal.timeout(45000)});
+      if(!res.ok){
+        if([400,401,403,404,413,422,429].includes(res.status))charge=estimated=0;
+        reason=res.status===429?"提供元の利用制限に達しました":"提供元に接続できません。管理者に設定をご確認ください";
+      }else{
+        const r=await res.json();
+        const used=local?r.prompt_eval_count+r.eval_count:google?r.usageMetadata?.totalTokenCount:r.usage?.total_tokens??(r.usage?.prompt_tokens+r.usage?.completion_tokens);
+        if(Number.isSafeInteger(used)&&used>0){charge=used;estimated=0}
+        answer=local?r.message?.content:google?r.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||"").join(""):(r.choices?.[0]?.message?.content??r.response);
+        if(typeof answer!=="string"||!answer.trim())reason="回答がありません。質問や利用枠をご確認ください";
+      }
+    }catch{reason="通信結果を確認できないため、予約分を概算で計上しました"}
+    finally{
+      this.run("UPDATE ai_usage SET used=used+?,estimated=estimated+? WHERE date=? AND uid=?",charge-reserve,estimated-reserve,date,uid);
+      this.aiNotify();
+    }
+    this.aiGuard(uid,sid,cfg.rev);
+    check(!reason,reason);
+    return {answer:answer.slice(0,12000),used:charge,estimated:!!estimated,budget:this.aiBudget(uid,cfg)};
+  }
+
   devicePanel(uid,sid,b){
     const role=this.roleOf(uid);
     const allowed=id=>id===uid||role==="master"||(role==="admin"&&this.roleOf(id)==="member");
@@ -1054,6 +1265,7 @@ export class Office {
       transferPending: !!transfer && (transfer.sender===uid||transfer.recipient===uid),
       myNames:Object.fromEntries(this.all("SELECT target,label FROM private_names WHERE viewer=?",uid).map(r=>[r.target,r.label])),
       teamScope:this.scope(uid),
+      aiEnabled:this.aiPolicy().enabled,aiRevision:this.aiPolicy().rev,
       ...this.collaborationState(uid),
       uid, people, dmReady: this.chatTokens.get(uid)?.exp > now, suggest: me.suggest,
       readThrough:this.readThrough(uid),groupMessages, names: cur.names, themes: cur.themes, sizes: cur.sizes || cur.names.map(() => 1),
@@ -2046,7 +2258,7 @@ export class Office {
       const text = await request.text();
       check(text.length < 100000||(x&&text.length<4100000)||(x&&this.roleOf(uid)==="master"&&text.length<7000000));
       const b = JSON.parse(text), op = b.op;
-      check(text.length<100000 || op==="drawing" || (op==="collaborate"&&b.action==="share"&&b.share==="image"&&text.length<950000) || this.roleOf(uid)==="master");
+      check(text.length<100000 || (op==="aiAsk"&&text.length<750000) || op==="drawing" || (op==="collaborate"&&b.action==="share"&&b.share==="image"&&text.length<950000) || this.roleOf(uid)==="master");
       const data = this.data;
       if (x && (x.deleted || x.suspended || this.one("SELECT uid FROM sessions WHERE sid=?",sid)?.uid!==uid))
         return json({error:"ログインし直してください"},401);
@@ -2162,6 +2374,9 @@ export class Office {
         return json(await this.relaySettings(uid,sid,b,origin,headers));
       }
       if(["mailSettings","mailSave","mailConfirm","mailOff","mailPause"].includes(op))return json(await this.mailSettings(uid,sid,b));
+      if(op==="aiInfo")return json(this.aiInfo(uid,b.admin===true));
+      if(op==="aiSave")return json(await this.aiSave(uid,sid,b));
+      if(op==="aiAsk")return json(await this.aiAsk(uid,sid,b));
       if(op==="markRead")return json(this.markRead(uid,b.marks));
       if(op==="devices")return json(this.devicePanel(uid,sid,b));
       if(op==="fortune")return json(this.fortune(uid,b));

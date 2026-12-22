@@ -352,6 +352,9 @@ def build_assets():
         app=app.replace(old,new)
     app=resource("mail.js")+chr(10)+app
     app=resource("signin.js")+"\n"+app
+    app=app.replace("AbortSignal.timeout(10000)", "AbortSignal.timeout(op==='aiAsk'?55000:10000)")
+    app=app.replace("else spacePacket(m)","else if(m.type==='aiBudget')aiBudgetUpdate(m);else spacePacket(m)")
+    app=resource("ai.js")+"\n"+app
     app=resource("layout.js")+"\n"+app
     for old,new in [
         ("refreshCollab()\n const previous", "refreshCollab()\n layoutRender()\n const previous"),
@@ -370,7 +373,8 @@ def build_assets():
     # A new catalog needs a new script URL even behind a caching proxy.
     page = open(os.path.join(TEAM, "index.html"), encoding="utf-8").read()
     version = hashlib.sha256(app.encode()).hexdigest()[:16]
-    css_version = hashlib.sha256(resource("layout.css").encode()).hexdigest()[:16]
+    styles = open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css") + resource("operations.css") + resource("desktop.css") + resource("extras.css") + resource("layout.css") + resource("ai.css")
+    css_version = hashlib.sha256(styles.encode()).hexdigest()[:16]
     page = page.replace("href=style.css>", f'href="style.css?v={css_version}">')
     assert page.count("src=app.js>") == 1
     page = page.replace("src=app.js>", f'src="app.js?v={version}">')
@@ -382,7 +386,7 @@ def build_assets():
         "app.js": app,
         "desktop-atlas": "data:image/webp;base64," + base64.b64encode(atlas).decode("ascii"),
         "visitor.html": resource("visitor.html"),
-        "style.css": open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css") + resource("operations.css") + resource("desktop.css") + resource("extras.css") + resource("layout.css"),
+        "style.css": styles,
     }
 
 
@@ -428,6 +432,7 @@ def main() -> None:
         "bindings": [
             {"type": "durable_object_namespace", "name": "OFFICE", "class_name": "Office"},
             {"type": "kv_namespace", "name": "IMAGES", "namespace_id": kv_id},
+            {"type": "ai", "name": "AI"},
         ],
     }
     # スクリプトアップロードAPI形式 (wrangler.toml の配列形式ではない)。

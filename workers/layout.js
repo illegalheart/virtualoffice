@@ -60,6 +60,9 @@ function setupLayout(){
  const home=button('layoutHome','オフィス','home',()=>openView(me().g))
  const find=button('layoutFind','メンバー','people',searchPeople)
  tools.prepend(home,$('inbox'),$('roomChat'),find,rail)
+ const ai=document.createElement('button')
+ ai.id='aiLaunch';ai.textContent='✦ AIチャット';ai.onclick=()=>{close();opRun(openAIChat)}
+ tools.insertBefore(ai,rail)
  tools.insertBefore($('pinsBtn'),rail)
  const bar=document.createElement('div')
  bar.id='layoutBar'
@@ -110,6 +113,10 @@ function layoutRender(){
   const wave=$('side').querySelector('button[onclick="ping(0)"]')?.parentElement
   if(talk&&wave)talk.after(wave)
  })
+ $('aiLaunch').hidden=!data.aiEnabled
+ if(box.open&&$('aiPanel')&&(!data.aiEnabled||+$('aiPanel').dataset.rev!==data.aiRevision)){
+  box.close();toast('組織のAI設定が変更されました')
+ }
  const rail=$('spaceRail')
  const html='<small>スペース</small>'+[...groups.map((label,i)=>[label,i]),...SHARED.map((x,i)=>[x.label,100+i])].map(([label,i])=>'<button data-space-index="'+i+'" aria-pressed="'+(i===g)+'">'+skinGlyph(i<100?'room':'home')+'<span>'+esc(label)+'</span></button>').join('')
  if(rail.dataset.view!==html){rail.innerHTML=html;rail.dataset.view=html}

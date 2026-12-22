@@ -19,6 +19,7 @@ function operations(){
  opPage('運用管理・セキュリティ','<div class=opsGrid>'+
  opBtn('🔑 社員招待コード','ticketsUI()')+opBtn('🎫 外部ゲスト','visitsUI()')+
  opBtn('💻 ログイン端末','deviceUI()')+opBtn('📜 操作履歴','eventsUI()')+
+ opBtn('生成AIチャット設定','aiSettings()')+
  opBtn('📊 サーバー使用状況','usageUI()')+
  (master?opBtn('📨 メール配信設定','relayPanel()')+opBtn('🏷 部署別管理者','delegateUI()')+opBtn('📥 CSV一括登録','csvUI()')+opBtn('💾 バックアップ・復元','vaultUI()'):'')+'</div>','admin()')
 }
