@@ -246,6 +246,7 @@ export class Office {
       ]:[]),
       ...(local&&/^[a-zA-Z0-9_.:/-]{1,100}$/.test(local)?[{id:"local:"+local,label:local,provider:"Ollama",vision:this.env.OFFICE_OLLAMA_VISION==="1",context:0}]:[]),
       {id:"gemini-3.1-flash-lite",label:"Gemini 3.1 Flash-Lite",provider:"Google",vision:true,context:1048576},
+      {id:"gemini-3.5-flash-lite",label:"Gemini 3.5 Flash-Lite",provider:"Google",vision:true,context:1048576},
       {id:"gpt-5.4-mini",label:"GPT-5.4 mini",provider:"OpenAI",vision:true,context:400000},
       {id:"claude-sonnet-5-6",label:"Claude Sonnet 5.6",provider:"Anthropic",vision:true,context:1000000},
       {id:"deepseek-flash",label:"DeepSeek Flash",provider:"DeepSeek",vision:true,context:1000000},
@@ -261,7 +262,7 @@ export class Office {
   }
   aiLimits(cfg){
     const limits=Object.fromEntries(["Cloudflare","Ollama",...this.aiProviders()].map(p=>[p,cfg.limits?.[p]??{daily:cfg.daily,personal:cfg.personal}]));
-    if(!cfg.gemini&&!cfg.models.includes("gemini-3.1-flash-lite")&&limits.Google.daily===100000&&limits.Google.personal===20000)
+    if(!cfg.gemini&&!cfg.models.some(id=>id.startsWith("gemini-"))&&limits.Google.daily===100000&&limits.Google.personal===20000)
       limits.Google={daily:1000000,personal:100000};
     return limits;
   }
@@ -274,6 +275,9 @@ export class Office {
     return g.rpd;
   }
   aiProviders(){return ["Google","OpenAI","Anthropic","DeepSeek","Mistral"]}
+  aiDisplay(cfg){
+    return {orgTokens:true,myTokens:false,orgRequests:true,myRequests:true,pictures:true,...cfg.display};
+  }
   aiLedger(cfg){
     const date=day(),limits=this.aiLimits(cfg);
     const totals=new Map(),personal=new Map();
@@ -288,6 +292,9 @@ export class Office {
       t.org+=r.used;t.estimate+=r.estimated;
       totals.set(r.provider,t);personal.set(r.provider+":"+r.uid,r.used);
     }
+    // Reservations stay in the durable totals for enforcement. Only an active
+    // request can be subtracted for display, never a previous day's estimate.
+    const active=[...(this.aiPending||[])].filter(r=>r.date===(r.provider==="Google"?pt:date));
     return uid=>{
       const usage=p=>({org:0,estimate:0,...totals.get(p),mine:personal.get(p+":"+uid)||0});
       const legacy=usage("legacy"),pools={};
@@ -298,7 +305,13 @@ export class Office {
       const mine=byUser.get(uid),google=pools.Google;
       google.org+=sum.used;google.mine+=mine?.used||0;google.estimate+=sum.estimated;
       google.requests={...g,date:pt,cap:this.geminiQuota(g),org:sum.requests,mine:mine?.requests||0};
-      return {date,pools,legacy,pics:{...usage("pics"),daily:cfg.picDaily,personal:cfg.picPersonal}};
+      for(const r of active){
+        const pool=pools[r.provider];
+        const held=pool.held??={org:0,mine:0,count:0,myCount:0};
+        held.org+=r.reserve;held.count++;
+        if(r.uid===uid){held.mine+=r.reserve;held.myCount++}
+      }
+      return {date,pools,legacy,display:this.aiDisplay(cfg),pics:{...usage("pics"),daily:cfg.picDaily,personal:cfg.picPersonal}};
     };
   }
   aiBudget(uid,cfg=this.aiPolicy()){return this.aiLedger(cfg)(uid)}
@@ -315,7 +328,7 @@ export class Office {
     const models=cfg.models.map(id=>catalog.find(m=>m.id===id)).filter(Boolean);
     check(models.length,"このサーバーで利用できるモデルを管理者が選び直してください");
     const saved=this.one("SELECT model FROM ai_choice WHERE uid=?",uid)?.model;
-    return {rev:cfg.rev,images:cfg.images,models,choice:models.find(m=>m.id===saved)?.id||models.find(m=>!m.generate)?.id||models[0]?.id,budget:this.aiBudget(uid,cfg)};
+    return {rev:cfg.rev,images:cfg.images,models,choice:models.find(m=>m.id===saved)?.id||models.find(m=>m.id===cfg.defaultModel)?.id||models.find(m=>!m.generate)?.id||models[0]?.id,budget:this.aiBudget(uid,cfg)};
   }
   async aiKey(provider,value){
     const decode=s=>Uint8Array.from(atob(s.replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0));
@@ -352,6 +365,12 @@ export class Office {
       limits[p]={daily,personal};
     }
     const {daily,personal}=limits.Cloudflare;
+    const display=this.aiDisplay(this.aiPolicy());
+    for(const k of Object.keys(display)){
+      if(b.display?.[k]===undefined)continue;
+      check(typeof b.display[k]==="boolean");
+      display[k]=b.display[k];
+    }
     const setting=b.gemini??this.geminiPlan(this.aiPolicy());
     const gemini={plan:setting.plan,rpd:num(setting.rpd,100000001),perUser:num(setting.perUser,100000001)};
     check(["free","custom"].includes(gemini.plan)&&(gemini.plan==="free"?gemini.perUser>0:!gemini.rpd||gemini.perUser<=gemini.rpd),"Gemini の質問回数を確認してください");
@@ -368,14 +387,17 @@ export class Office {
     this.aiGuard(uid,sid,b.rev);admin();
     const picDaily=num(b.picDaily??20,100001),picPersonal=num(b.picPersonal??3,100001);
     check(picPersonal<=picDaily&&(!b.enabled||!catalog.some(m=>m.generate&&b.models.includes(m.id))||picPersonal>0),"画像生成枠は1枚以上、組織枠以下で設定してください");
-    const cfg={enabled:b.enabled,rev:b.rev+1,models:b.models,gemini,limits,daily,personal,images:b.images,picDaily,picPersonal};
+    const previous=this.aiPolicy().defaultModel;
+    const defaultModel=b.defaultModel??(b.models.includes(previous)?previous:"");
+    check(defaultModel===""||b.models.includes(defaultModel),"最初に使うモデルを許可してください");
+    const cfg={enabled:b.enabled,rev:b.rev+1,models:b.models,defaultModel,gemini,display,limits,daily,personal,images:b.images,picDaily,picPersonal};
     this.ctx.storage.transactionSync(()=>{
       for(const provider of remove)this.run("DELETE FROM ai_keys WHERE provider=?",provider);
       for(const row of keys)this.run("INSERT OR REPLACE INTO ai_keys VALUES(?,?,?)",...row);
       for(const m of catalog)if(cfg.enabled&&cfg.models.includes(m.id)&&!["Cloudflare","Ollama"].includes(m.provider)&&!this.aiEnv(m.provider))
         check(this.one("SELECT provider FROM ai_keys WHERE provider=?",m.provider),"選択したAIのキーを登録してください");
       this.run("INSERT OR REPLACE INTO ai_policy VALUES(1,?)",JSON.stringify(cfg));
-      this.record(uid,"生成AI設定 "+(cfg.enabled?"有効":"無効")+" ・ "+cfg.models.join(",")+" ・ 日次枠 "+JSON.stringify(limits)+" Gemini "+JSON.stringify(gemini));
+      this.record(uid,"生成AI設定 "+(cfg.enabled?"有効":"無効")+" ・ "+cfg.models.join(",")+" ・ 既定 "+(defaultModel||"自動")+" ・ 日次枠 "+JSON.stringify(limits)+" Gemini "+JSON.stringify(gemini)+" 表示 "+JSON.stringify(display));
     });
     this.cachedAI=cfg;
     this.broadcast();
@@ -484,7 +506,8 @@ export class Office {
     const input=size+(image?4096:0);
     const limit=Math.min(2048,budget.daily-budget.org-input,budget.personal-budget.mine-input);
     const orgLeft=budget.daily-budget.org,myLeft=budget.personal-budget.mine;
-    check(limit>=256,model.provider+" の"+(myLeft<=orgLeft?"個人":"組織")+"枠が不足しています。残り"+Math.max(0,Math.min(orgLeft,myLeft))+"、送信に最低"+(input+256)+"トークン必要です。設定・残り枠をご確認ください");
+    const showBalance=this.aiDisplay(cfg)[myLeft<=orgLeft?"myTokens":"orgTokens"];
+    check(limit>=256,!showBalance?model.provider+" の本日の利用枠が不足しています。時間をおくか管理者にご確認ください":model.provider+" の"+(myLeft<=orgLeft?"個人":"組織")+"枠が不足しています。残り"+Math.max(0,Math.min(orgLeft,myLeft))+"、送信に最低"+(input+256)+"トークン必要です。設定・残り枠をご確認ください");
     const reserve=input+limit;
     const google=model.provider==="Google",claude=model.provider==="Anthropic";
     let url,payload;
@@ -523,9 +546,11 @@ export class Office {
       this.run("INSERT INTO ai_gemini VALUES(?,?,?,?,1) ON CONFLICT(date,uid) DO UPDATE SET used=used+excluded.used,estimated=estimated+excluded.estimated,requests=requests+1",q.date,uid,reserve,reserve);
     }else this.run("INSERT INTO ai_tokens VALUES(?,?,?,?,?) ON CONFLICT(date,provider,uid) DO UPDATE SET used=used+excluded.used,estimated=estimated+excluded.estimated",date,model.provider,uid,reserve,reserve);
     this.run("INSERT OR REPLACE INTO ai_choice VALUES(?,?)",uid,model.id);
-    this.aiNotify();
+    const pending={provider:model.provider,uid,date:google?budget.requests.date:date,reserve};
+    (this.aiPending??=new Set()).add(pending);
     let charge=reserve,estimated=reserve,answer="",reason="";
     try{
+      this.aiNotify();
       const headers={"content-type":"application/json"};
       if(google)headers["x-goog-api-key"]=key;
       else if(claude){headers["x-api-key"]=key;headers["anthropic-version"]="2023-06-01"}
@@ -553,6 +578,7 @@ export class Office {
       }else reason="通信結果を確認できないため、予約分を概算で計上しました";
     }
     finally{
+      this.aiPending.delete(pending);
       if(google)this.run("UPDATE ai_gemini SET used=used+?,estimated=estimated+? WHERE date=? AND uid=?",charge-reserve,estimated-reserve,budget.requests.date,uid);
       else this.run("UPDATE ai_tokens SET used=used+?,estimated=estimated+? WHERE date=? AND provider=? AND uid=?",charge-reserve,estimated-reserve,date,model.provider,uid);
       this.aiNotify();

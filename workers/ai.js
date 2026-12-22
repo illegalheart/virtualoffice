@@ -10,23 +10,41 @@ function aiBudgetUpdate({rev,budget}){
   const picture=meter.dataset.mode==='image',provider=meter.dataset.provider
   const pool=picture?budget.pics:budget.pools?.[provider]
   if(!pool)continue
-  const {org,mine,daily,personal,estimate}=pool
+  const admin=!!meter.closest('#aiSettings'),show=k=>admin||budget.display?.[k]!==false
+  const held=pool.held||{org:0,mine:0,count:0,myCount:0}
+  const org=pool.org-held.org,mine=pool.mine-held.mine,estimate=pool.estimate-held.org
   const q=pool.requests,date=q?.date||budget.date
+  let low=1,html=''
   function line(label,used,limit){
-   return '<div><span>'+label+' 残り</span><strong>'+aiNumber(Math.max(0,limit-used))+'</strong> / '+aiNumber(limit)+
-    '<progress value="'+Math.max(0,limit-used)+'" max="'+limit+'" aria-label="'+label+'の残り"></progress></div>'
+   if(!limit)return '<div>'+label+' '+aiNumber(used)+'回 ・ 制限なし</div>'
+   low=Math.min(low,1-used/limit)
+   const left=Math.max(0,limit-used)
+   return '<div><span>'+label+' 残り</span><strong>'+aiNumber(left)+'</strong> / '+aiNumber(limit)+
+    '<progress value="'+left+'" max="'+limit+'" aria-label="'+label+'の残り"></progress></div>'
   }
-  meter.innerHTML=line('組織共通',org,daily)+line('自分',mine,personal)+
-   '<small>'+esc(provider)+' ・ '+esc(date)+' ・ '+(picture?'枚／日':'トークン／日')+(q?'（米国太平洋時間0時更新）':'（日本時間0時更新）')+(!picture&&estimate?' ・ 組織の予約／概算 '+aiNumber(estimate):'')+(!picture&&budget.legacy?.org?' ・ 本日限り切替前の共通使用分を含みます':'')+'</small>'
-  if(q){
-   const label=q.plan==='free'?'無料設定':'有料・カスタム設定'
-   const low=Math.min(1-org/daily,1-mine/personal,q.cap?1-q.org/q.cap:1,q.perUser?1-q.mine/q.perUser:1)
-   meter.innerHTML+='<small>Gemini ・ '+label+' ・ 質問回数／日'+(q.plan==='free'&&!q.rpd?'（組織は暫定）':'')+'</small>'+
-    (q.cap?line('組織の回数',q.org,q.cap):'<span>組織 '+q.org+'回 ・ 制限なし</span>')+
-    (q.perUser?line('自分の回数',q.mine,q.perUser):'<span>自分 '+q.mine+'回 ・ 制限なし</span>')
-   if(low<=0.200001)meter.innerHTML+='<small class=aiQuotaAlert>'+(low<=0?'本日の上限に達しました。':'残り20％以下の枠があります。')+
-    (low<=0&&[...($('aiModel')?.options||[])].some(o=>o.value.startsWith('@cf/')&&!o.hidden)?'モデル選択からCloudflareに切り替えられます。':'')+'</small>'
+  function group(title,first,second){
+   if(!first&&!second)return
+   html+='<small>'+title+'</small><section class="aiQuotaRow">'+first+second+'</section>'
   }
+  if(picture){
+   if(show('pictures'))group('画像生成 ・ 枚／日',line('組織共通',org,pool.daily),line('自分',mine,pool.personal))
+  }else{
+   group('トークン／日'+(estimate&&show('orgTokens')?' ・ 組織の概算分 '+aiNumber(estimate):''),
+    show('orgTokens')?line('組織共通',org,pool.daily):'',show('myTokens')?line('自分',mine,pool.personal):'')
+   if(q)group('質問回数／日'+(q.plan==='free'&&!q.rpd&&show('orgRequests')?'（組織は暫定）':''),
+    show('orgRequests')?line('組織の回数',q.org-held.count,q.cap):'',
+    show('myRequests')?line('自分の回数',q.mine-held.myCount,q.perUser):'')
+  }
+  if(html){
+   const plan=q?(q.plan==='free'?'無料設定 ・ ':'カスタム ・ '):''
+   html+='<small>'+esc(provider)+' ・ '+plan+esc(date)+(q?'（米国太平洋時間0時更新）':'（日本時間0時更新）')+'</small>'
+   if(held.count)html+='<small>回答を処理中です。終了後に残量を更新します。</small>'
+   if(!picture&&budget.legacy?.org)html+='<small>本日限り切替前の共通使用分を含みます</small>'
+   if(low<=0.200001)html+='<small class=aiQuotaAlert>'+(low<=0?'本日の上限に達しました。':'残り20％以下の枠があります。')+
+    (q&&low<=0&&[...($('aiModel')?.options||[])].some(o=>o.value.startsWith('@cf/')&&!o.hidden)?'モデル選択からCloudflareに切り替えられます。':'')+'</small>'
+  }
+  meter.innerHTML=html
+  meter.hidden=!html
  }
 }
 function geminiFields(q){
@@ -56,10 +74,16 @@ async function aiSettings(){
   <h3>APIキーの登録・変更</h3>
   <div class=aiJumps>${external.map(p=>'<button type=button data-jump="'+p+'">'+p+' '+(hasKey(p)?'✓':'＋')+'</button>').join('')}</div>
   <small>提供元を押すとキー入力欄に移動します。利用するモデルを選び、最後に「設定を保存」を押してください。</small>
+  <h3>チャットに表示する残り枠</h3>
+  <div class=aiDisplay>${Object.entries({orgTokens:'組織のトークン',myTokens:'個人のトークン',orgRequests:'組織の質問回数',myRequests:'個人の質問回数',pictures:'画像生成の枚数'}).map(([k,label])=>
+    '<label><input type=checkbox data-ai-show="'+k+'" '+(cfg.budget.display[k]?'checked':'')+'>'+label+'</label>').join('')}</div>
+  <small>非表示でも上限は有効です。管理画面にはすべて表示します。質問回数はGemini 3.1と3.5で共通です。</small>
   <h3>許可するAI</h3>
   ${cfg.catalog.some(m=>m.provider==='Cloudflare')?'<button type=button id=aiQuick>Workers AI の会話モデルを選択</button>':''}
   <small>${cfg.catalog.some(m=>m.provider==='Cloudflare')?'Workers AI 接続済み。Cloudflare のモデルはキー不要です。無料枠を超えた場合の扱いは契約プランによります。':cfg.catalog.some(m=>m.provider==='Ollama')?'Ollama 設定済み。サーバーで指定したモデルはキー不要です。':'利用する提供元のキーを下で登録できます。'}</small>
   ${cfg.catalog.map(m=>'<label class=aiChoice><input type=checkbox data-model="'+m.id+'" '+(cfg.models.includes(m.id)?'checked':'')+'><span>'+esc(m.label)+' <b class=aiKeyBadge>'+badge(m.provider)+'</b><small>'+m.provider+' ・ '+aiCapability(m,true)+'</small></span></label>').join('')}
+  <label>最初に使うモデル<select id=aiDefault></select></label>
+  <small>初回と、前回使用したモデルが利用できなくなった場合に適用します。自動では許可された先頭の会話モデルを優先します。</small>
   <label><input type=checkbox id=aiImages ${cfg.images?'checked':''}> 対応モデルで画像の送信を許可</label>
   <h3>提供元別のAPIキーと1日枠（トークン）</h3>
   <small>組織のAPIキーを登録します。登録後にキーの再表示はできません。各社のAPI利用料が発生する場合があります。</small>
@@ -86,8 +110,19 @@ async function aiSettings(){
  if($('aiQuick'))$('aiQuick').onclick=()=>{
   for(const m of cfg.catalog)if(m.provider==='Cloudflare'&&!m.generate)
    $('aiSettings').querySelector('[data-model="'+m.id+'"]').checked=true
+  refreshDefault()
+
  }
  const settingsForm=$('aiSettings')
+ const preferred=$('aiDefault')
+ function refreshDefault(id=preferred.value){
+  const allowed=new Set([...settingsForm.querySelectorAll('[data-model]:checked')].map(el=>el.dataset.model))
+  preferred.replaceChildren(new Option('自動',''))
+  for(const m of cfg.catalog)if(allowed.has(m.id))preferred.add(new Option(m.provider+' / '+m.label,m.id))
+  preferred.value=allowed.has(id)?id:''
+ }
+ refreshDefault(cfg.defaultModel)
+ settingsForm.addEventListener('change',e=>{if(e.target.matches('[data-model]'))refreshDefault()})
  const gem=$('gemPlan'),rpd=$('gemRpd'),per=$('gemPersonal')
  const google=gem.closest('details')
  const plans={}
@@ -133,7 +168,7 @@ async function aiSettings(){
   e.preventDefault()
   const form=e.currentTarget
   const values=(selector,attr)=>[...form.querySelectorAll(selector)].map(el=>el.dataset[attr])
-  const b={rev:cfg.rev,gemini:{plan:gem.value,rpd:+rpd.value,perUser:+per.value},picDaily:Number($('aiPicDaily')?.value??20),picPersonal:Number($('aiPicPersonal')?.value??3),enabled:$('aiEnabled').checked,images:$('aiImages').checked,limits:Object.fromEntries([...form.querySelectorAll('[data-pool]')].map(el=>[el.dataset.pool,{daily:+el.querySelector('[name=daily]').value,personal:+el.querySelector('[name=personal]').value}])),
+  const b={rev:cfg.rev,defaultModel:preferred.value,display:Object.fromEntries([...form.querySelectorAll('[data-ai-show]')].map(el=>[el.dataset.aiShow,el.checked])),gemini:{plan:gem.value,rpd:+rpd.value,perUser:+per.value},picDaily:Number($('aiPicDaily')?.value??20),picPersonal:Number($('aiPicPersonal')?.value??3),enabled:$('aiEnabled').checked,images:$('aiImages').checked,limits:Object.fromEntries([...form.querySelectorAll('[data-pool]')].map(el=>[el.dataset.pool,{daily:+el.querySelector('[name=daily]').value,personal:+el.querySelector('[name=personal]').value}])),
    models:values('[data-model]:checked','model'),remove:values('[data-remove]:checked','remove'),
    keys:Object.fromEntries([...form.querySelectorAll('[data-key-provider]')].map(el=>[el.dataset.keyProvider,el.value.trim()]))}
   const missing=external.find(p=>!cfg.environment.includes(p)&&(!cfg.keys.includes(p)||b.remove.includes(p))&&!b.keys[p]&&cfg.catalog.some(m=>m.provider===p&&b.models.includes(m.id)))

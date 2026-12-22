@@ -14,7 +14,14 @@
 #aiSettings label:has(input:checked):is(.aiToggle,.aiChoice){background:#edf4ff;border-color:#8aaaff}
 #aiSettings h3{margin:20px 0 8px}
 #aiSettings .row{margin-top:15px}
-.aiProviderMeter{display:grid;grid-template-columns:1fr 1fr;background:#f0f5fc;padding:10px 14px;gap:6px 18px;border-radius:12px;font-size:12px;color:#405778}
+.aiQuotaRow,.aiDisplay{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px}
+.aiQuotaRow,.aiQuotaRow>div:only-child{grid-column:1/-1}
+.aiQuotaRow>div{min-width:0}
+.aiDisplay{padding:6px 10px;border-radius:12px;background:#f1f6ff;font-size:13px}
+#aiSettings .aiDisplay label{display:flex;align-items:center;margin:4px 0}
+.aiDisplay input{flex:none}
+#aiOptions,.aiProviderMeter{grid-template-columns:minmax(0,1fr)}
+.aiProviderMeter{display:grid;background:#f0f5fc;padding:10px 14px;gap:6px 18px;border-radius:12px;font-size:12px;color:#405778}
 .aiProviderMeter span{display:block}
 .aiProviderMeter strong{font-size:18px;color:#132f5a}
 .aiProviderMeter small{grid-column:1/-1;font-size:11px}
@@ -117,6 +124,7 @@
 .aiTable :is(th,td){border:1px solid #d1ddec;padding:6px 10px;min-width:5em}
 .aiTable th{background:#edf4ff}
 @media(max-width:600px){#aiArchive section button:first-child{flex-basis:100%}}
+#aiDefault{display:block;width:100%;min-width:0;margin-top:6px}
 .geminiPlan{padding:4px 12px 12px;margin:10px 0;border-radius:12px;background:#f1f6ff}
 .geminiPlan :is(select,small){display:block;width:100%;margin:5px 0}
 .geminiPlan a{display:block;font-size:13px;color:#214895;padding:8px 0}
