@@ -56,6 +56,7 @@ function receiveDrawing(m){
  const host=$('inkRoom')
  if(!box.open||host?.dataset.room!==m.room)return
  if(m.reset)host.refresh()
+ else if(m.items)m.items.forEach(host.accept)
  else host.accept(m.item)
 }
 function syncDrawing(){
@@ -76,7 +77,11 @@ function drawingUI(){
   <div class=inkPage>
   <div class=inkOptions><div id=inkColor role=group aria-label="色"></div><small id=inkHint></small>
   <div class=inkScale><button data-zoom="0.8" aria-label="縮小">−</button><button id=inkZoom data-zoom="0" title="原寸に戻す">100%</button><button data-zoom="1.25" aria-label="拡大">＋</button></div></div>
-  <form id=inkForm hidden><textarea maxlength=120 rows=2 aria-label="ボードの文字" placeholder="120文字まで" required></textarea><button class=primary>保存</button><button type=button>キャンセル</button></form>
+  <div id=inkActions hidden>
+   <div id=inkErase hidden><button data-erase="part">部分消し</button><button data-erase="whole">丸ごと消す</button></div>
+   <small id=inkHelp></small><button id=inkEdit hidden>編集</button><button id=inkDelete hidden>削除</button>
+  </div>
+  <form id=inkForm hidden><textarea maxlength=120 rows=2 aria-label="ボードの文字" placeholder="120文字まで" required></textarea><button class=primary>保存</button><button type=button>キャンセル</button><button id=inkDrop type=button>削除</button></form>
   <div class=inkScroll><svg id=ink viewBox="0 0 1000 600" xmlns="http://www.w3.org/2000/svg" aria-label="共有ホワイトボード"></svg></div>
   </div></div>
   <section id=inkChat><div class=inkChatTitle><b>会議室チャット</b><small>投稿時の参加者のみ・履歴あり</small><button id=inkHistory aria-expanded=false>履歴を開く ⌃</button></div>
@@ -200,7 +205,9 @@ function drawingUI(){
   return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))}
  }
  function cancelDrag(){
-  drag?.line?.remove();nodes.get(drag?.old?.k)?.removeAttribute('transform');drag=null
+  drag?.line?.remove()
+  for(const row of drag?.rows||[])nodes.get(row.k)?.removeAttribute('transform')
+  drag=null
  }
  function finishPointer(e){
   touches.delete(e.pointerId)
@@ -289,7 +296,7 @@ function drawingUI(){
  })
  function render(item){
   const {k,body:b}=item
-  if(!b){nodes.get(k)?.remove();nodes.delete(k);items.delete(k);return}
+  if(!b){nodes.get(k)?.remove();nodes.delete(k);items.delete(k);selected.delete(k);actions();return}
   items.set(k,item)
   let node
   if(b.type==='pen'){
@@ -305,6 +312,7 @@ function drawingUI(){
   node.dataset.key=k
   if(nodes.has(k))nodes.get(k).replaceWith(node);else svg.append(node)
   nodes.set(k,node)
+  node.classList.toggle('picked',selected.has(k))
  }
  function apply(item){
   if(!item||item.epoch!==undefined&&item.epoch!==epoch)return
@@ -319,11 +327,12 @@ function drawingUI(){
    const r=await api('drawing',{room})
    if(epoch!==r.epoch){cancelDrag();draft=null;form.hidden=true}
    epoch=r.epoch
-   svg.replaceChildren();items.clear();nodes.clear();revs.clear()
+   selected.clear();actions();svg.replaceChildren();items.clear();nodes.clear();revs.clear()
    r.items.forEach(apply);ready=true;status.textContent='共有中'
   }catch(e){ready=false;status.textContent=e.message}
   finally{loading=false;queued.forEach(apply);queued=[];if(again){again=false;host.refresh()}}
  }
+ const selected=new Set()
  host.refresh()
  async function save(body,old){
   const change={body,k:old?.k||Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join(''),revision:old?.revision||0}
@@ -333,53 +342,199 @@ function drawingUI(){
    host.accept(r.item)
    if(pending===1)status.textContent='保存済み'
    return true
-  }catch(e){await host.refresh();status.textContent=e.message;return false}
+  }catch(e){await host.refresh();status.textContent=e.message;alert(e.message);return false}
   finally{pending--}
  }
+ let erase='part'
+ const actionsBar=$('inkActions'),help=$('inkHelp'),editButton=$('inkEdit'),deleteButton=$('inkDelete'),drop=$('inkDrop')
+ function rows(){return Array.from(selected,k=>items.get(k)).filter(Boolean)}
+ function actions(){
+  const list=rows()
+  actionsBar.hidden=!!draft||tool===0||tool===5
+  $('inkErase').hidden=tool!==4
+  editButton.hidden=list.length!==1||list[0].body.type==='pen'
+  deleteButton.hidden=!list.length
+  help.textContent=tool===4?(erase==='part'?'線をなぞって消す':'対象をタップ') :
+   list.length?list.length+'件選択中 ・ ドラッグで移動':tool===3?'タップで編集 ・ ドラッグで移動 ・ 囲んで複数選択':'空白に追加 ・ タップで編集 ・ ドラッグで移動'
+  host.querySelectorAll('[data-erase]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.erase===erase))
+ }
+ function selectRows(list){
+  for(const k of selected)nodes.get(k)?.classList.remove('picked')
+  selected.clear()
+  for(const row of list){selected.add(row.k);nodes.get(row.k)?.classList.add('picked')}
+  actions()
+ }
+ async function batch(edits){
+  if(!edits.length)return
+  busy=true;status.textContent='保存中…'
+  try{
+   const r=await api('drawing',{room,epoch,edits})
+   r.items.forEach(host.accept);status.textContent='保存済み'
+  }catch(e){await host.refresh();alert(e.message)}
+  finally{busy=false;actions()}
+ }
+ deleteButton.onclick=()=>batch(rows().map(({k,revision})=>({k,revision,parts:[]})))
+ editButton.onclick=()=>{const [row]=rows();if(row)edit(row.body,row)}
+ host.querySelectorAll('[data-erase]').forEach(b=>b.onclick=()=>{erase=b.dataset.erase;actions()})
+ function closeEdit(){
+  draft=null;form.hidden=true;actions()
+ }
  function setTool(n){
-  tool=n
+  if(draft){
+   if(field.value!==(draft.body.text||'')&&!confirm('入力中の変更を破棄してツールを切り替えますか？'))return
+   closeEdit()
+  }
+  cancelDrag();tool=n;selectRows([])
   host.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.tool===n))
-  $('inkHint').textContent=['ドラッグして描きます。','置く場所を押して文字を入力します。','タップで付箋を追加、ドラッグで移動。','ドラッグで移動。文字や付箋は押すと編集できます。','消す線や付箋、文字を押してください。','指でボードをスクロールできます。'][n]
+  $('inkHint').textContent=['ドラッグして描きます。','文字をタップで編集、ドラッグで移動。','付箋をタップで編集、ドラッグで移動。','線や図形も移動できます。','消し方を選んでください。','ドラッグでスクロールできます。'][n]
   svg.style.touchAction='none'
   svg.style.cursor=n===5?'grab':n===3?'move':n===4?'pointer':'crosshair'
  }
  host.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>setTool(+b.dataset.tool))
  setTool(0)
  function edit(body,old){
-  draft={body,old};field.value=body.text||'';form.hidden=false;chooseColor(body.color);field.focus()
+  draft={body,old};field.value=body.text||'';form.hidden=false;chooseColor(body.color);drop.hidden=!old
+  actions();field.focus()
  }
- form.querySelector('button[type=button]').onclick=()=>{draft=null;form.hidden=true}
+ form.querySelector('button[type=button]').onclick=closeEdit
+ drop.onclick=async()=>{
+  const d=draft
+  if(!busy&&d?.old&&await save(null,d.old)&&draft===d)closeEdit()
+ }
  form.onsubmit=async e=>{
   e.preventDefault()
   const btn=form.querySelector('button'),text=field.value.trim(),d=draft
-  if(!text||!d||btn.disabled)return
-  btn.disabled=true
-  if(await save({...d.body,text,color:color()},d.old)&&draft===d){draft=null;form.hidden=true}
-  btn.disabled=false
+  if(!text||!d||btn.disabled||busy)return
+  btn.disabled=drop.disabled=true
+  if(await save({...d.body,text,color:color()},d.old)&&draft===d)closeEdit()
+  btn.disabled=drop.disabled=false
  }
  const clamp=(n,max)=>Math.min(max,Math.max(0,Math.round(n)))
  function point(e){
   const r=svg.getBoundingClientRect()
   return [clamp((e.clientX-r.left)*1000/r.width,1000),clamp((e.clientY-r.top)*600/r.height,600)]
  }
+ function bounds({body:b}){
+  if(!b.points)return [b.x,b.y,b.x+200,b.y+140]
+  const xs=b.points.filter((_,i)=>!(i%2)),ys=b.points.filter((_,i)=>i%2)
+  return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]
+ }
+ function hit(x,y,r){
+  let inner=null,best=null,dist=r
+  for(const row of [...items.values()].reverse()){
+   const b=row.body,p=b.points
+   if(!p){
+    if(x>=b.x&&x<=b.x+200&&y>=b.y&&y<=b.y+140)return best||row
+    continue
+   }
+   let inside=false
+   for(let i=2;i<p.length;i+=2){
+    const a=p[i-2],c=p[i-1],dx=p[i]-a,dy=p[i+1]-c
+    const t=Math.max(0,Math.min(1,((x-a)*dx+(y-c)*dy)/(dx*dx+dy*dy||1)))
+    const d=Math.hypot(x-a-t*dx,y-c-t*dy)
+    if(d<dist){best=row;dist=d}
+    if((c>y)!==(p[i+1]>y)&&x<a+(y-c)*dx/dy)inside=!inside
+   }
+   if(!inner&&inside&&Math.hypot(p[0]-p.at(-2),p[1]-p.at(-1))<25)inner=row
+  }
+  return best||inner
+ }
+ function shift(list,dx,dy){
+  let left=1000,top=600,right=0,bottom=0
+  for(const row of list){
+   const [a,b,c,d]=bounds(row)
+   left=Math.min(left,a);top=Math.min(top,b);right=Math.max(right,c);bottom=Math.max(bottom,d)
+  }
+  return [Math.max(-left,Math.min(dx,1000-right)),Math.max(-top,Math.min(dy,600-bottom))]
+ }
+ // Clip each segment against overlapping circles along the eraser path.
+ // Keep disjoint fragments independent, including on sparse two-point lines.
+ function cutStroke(p,brush,r){
+  const parts=[]
+  let run=null,changed=false
+  for(let i=2;i<p.length;i+=2){
+   const x=p[i-2],y=p[i-1],dx=p[i]-x,dy=p[i+1]-y,len=dx*dx+dy*dy
+   const holes=[]
+   for(const [a,b] of brush){
+    if(a<Math.min(x,x+dx)-r||a>Math.max(x,x+dx)+r||b<Math.min(y,y+dy)-r||b>Math.max(y,y+dy)+r)continue
+    const u=a-x,v=b-y
+    if(!len){if(u*u+v*v<=r*r)holes.push([0,1]);continue}
+    const t=(u*dx+v*dy)/len,h=r*r-(u*dy-v*dx)**2/len
+    if(h<=0)continue
+    const w=Math.sqrt(h/len)
+    if(t+w>0&&t-w<1)holes.push([Math.max(0,t-w),Math.min(1,t+w)])
+   }
+   function keep(a,b){
+    if(!run){run=[Math.round(x+a*dx),Math.round(y+a*dy)];parts.push(run)}
+    run.push(Math.round(x+b*dx),Math.round(y+b*dy))
+   }
+   let start=0
+   for(const [a,b] of holes.sort((a,b)=>a[0]-b[0])){
+    changed=true
+    if(a>start)keep(start,a)
+    run=null;start=Math.max(start,b)
+   }
+   if(start<1)keep(start,1)
+  }
+  return changed?parts:null
+ }
+ function erasePath(d){
+  const edits=[]
+  for(const row of items.values()){
+   if(row.body.type!=='pen')continue
+   const parts=cutStroke(row.body.points,d.brush,d.radius)
+   if(parts)edits.push({k:row.k,revision:row.revision,parts:parts.map(points=>({...row.body,points}))})
+  }
+  return batch(edits)
+ }
+ function brushTo(d,x,y){
+  const [a,b]=d.brush.at(-1),n=Math.ceil(Math.hypot(x-a,y-b)/(d.radius*.65))
+  for(let i=1;i<=n;i++)d.brush.push([a+(x-a)*i/n,b+(y-b)*i/n])
+  d.line.setAttribute('points',d.brush.join(' '))
+ }
+
  svg.onpointerdown=e=>{
-  if(e.button!==0||busy||draft||loading||!ready)return
+  if(e.button!==0||busy||loading||!ready)return
+  if(draft){
+   const [x,y]=point(e),old=draft.old
+   if(old&&!drag&&x>=old.body.x&&x<=old.body.x+200&&y>=old.body.y&&y<=old.body.y+140){
+    svg.setPointerCapture(e.pointerId)
+    drag={id:e.pointerId,x,y,old,rows:[old],editing:draft,startX:e.clientX,startY:e.clientY}
+    return
+   }
+   if(field.value!==(draft.body.text||'')){field.focus();return}
+   closeEdit();return
+  }
   if(e.pointerType==='touch'||tool===5){
    svg.setPointerCapture(e.pointerId)
    touches.set(e.pointerId,{x:e.clientX,y:e.clientY})
    if(touches.size>1||tool===5){cancelDrag();gesture=center();return}
   }
   if(drag)return
-  const old=items.get(e.target.closest('[data-key]')?.dataset.key),[x,y]=point(e)
-  const move=tool===3||tool===2&&old?.body.type==='note'
-  if(tool===3&&!old)return
+  const [x,y]=point(e),radius=Math.max(5,(e.pointerType==='touch'?17:11)*1000/svg.getBoundingClientRect().width)
+  const old=tool===0?null:hit(x,y,radius)
   svg.setPointerCapture(e.pointerId)
-  drag={id:e.pointerId,x,y,old:move?old:null}
-  if(!move&&tool!==0){drag.tap=tool;drag.target=old;return}
-  if(!drag.old){
-   drag.line=make('polyline',{fill:'none',stroke:colors[color()],'stroke-width':4,'stroke-linecap':'round'})
-   drag.points=[x,y];svg.append(drag.line)
+  drag={id:e.pointerId,x,y,old,radius,startX:e.clientX,startY:e.clientY}
+  if(tool===4){
+   if(erase==='whole'){drag.tap=4;return}
+   drag.brush=[[x,y],[x,y]]
+   drag.line=make('polyline',{fill:'none',stroke:'#fb7185',opacity:.55,'stroke-width':radius*2,'stroke-linecap':'round','stroke-linejoin':'round'})
+   svg.append(drag.line);brushTo(drag,x,y);return
   }
+  if(tool===3&&!old){
+   selectRows([])
+   drag.box=true
+   drag.line=make('rect',{x,y,fill:'#2563eb18',stroke:'#2563eb','stroke-dasharray':'5 3'})
+   svg.append(drag.line);return
+  }
+  if(tool===3||tool===2&&old?.body.type==='note'||tool===1&&old?.body.type==='text'){
+   if(!selected.has(old.k))selectRows([old])
+   drag.rows=rows()
+   return
+  }
+  if(tool!==0){drag.tap=tool;return}
+  drag.line=make('polyline',{fill:'none',stroke:colors[color()],'stroke-width':4,'stroke-linecap':'round'})
+  drag.points=[x,y];svg.append(drag.line)
  }
  svg.onpointermove=e=>{
   if(touches.has(e.pointerId)){
@@ -391,11 +546,17 @@ function drawingUI(){
   }
   if(drag?.id!==e.pointerId||drag.tap)return
   const [x,y]=point(e),d=drag
-  if(d.line){
+  if(d.brush)return brushTo(d,x,y)
+  if(d.box){
+   for(const [name,v] of Object.entries({x:Math.min(d.x,x),y:Math.min(d.y,y),width:Math.abs(x-d.x),height:Math.abs(y-d.y)}))d.line.setAttribute(name,v)
+  }else if(d.line){
    if(d.points.length<800)d.points.push(x,y)
    else d.points.splice(-2,2,x,y)
    d.line.setAttribute('points',d.points.join(' '))
-  }else nodes.get(d.old.k)?.setAttribute('transform','translate('+(x-d.x)+' '+(y-d.y)+')')
+  }else{
+   const [dx,dy]=shift(d.rows,x-d.x,y-d.y)
+   for(const row of d.rows)nodes.get(row.k)?.setAttribute('transform','translate('+dx+' '+dy+')')
+  }
  }
  svg.onpointercancel=e=>{
   finishPointer(e)
@@ -403,25 +564,52 @@ function drawingUI(){
  }
  svg.onpointerup=async e=>{
   if(finishPointer(e)||drag?.id!==e.pointerId)return
-  const d=drag,[x,y]=point(e),dx=x-d.x,dy=y-d.y
+  const d=drag,[x,y]=point(e)
   drag=null
+  if(d.brush){
+   brushTo(d,x,y);d.line.remove();return erasePath(d)
+  }
+  if(d.box){
+   d.line.remove()
+   selectRows([...items.values()].filter(row=>{
+    const [a,b,c,f]=bounds(row)
+    return a>=Math.min(d.x,x)&&b>=Math.min(d.y,y)&&c<=Math.max(d.x,x)&&f<=Math.max(d.y,y)
+   }))
+   return
+  }
   if(d.tap){
-   if(d.tap===4){if(d.target)save(null,d.target);return}
+   if(d.tap===4){if(d.old)save(null,d.old);return}
+   selectRows([])
    return edit({type:d.tap===1?'text':'note',x:clamp(x,800),y:clamp(y,460),color:color()})
   }
   if(d.line){
    if(d.points.length===2)d.points.push(x,y)
    await save({type:'pen',points:d.points,color:color()});d.line.remove();return
   }
-  nodes.get(d.old.k)?.removeAttribute('transform')
-  const b={...d.old.body}
-  if(Math.abs(dx)+Math.abs(dy)<4){if(b.type!=='pen')edit(b,d.old);return}
-  if(b.points){
-   const xs=b.points.filter((_,i)=>i%2===0),ys=b.points.filter((_,i)=>i%2)
-   const mx=Math.max(-Math.min(...xs),Math.min(dx,1000-Math.max(...xs))),my=Math.max(-Math.min(...ys),Math.min(dy,600-Math.max(...ys)))
-   b.points=b.points.map((v,i)=>v+(i%2?my:mx))
-  }else{b.x=clamp(b.x+dx,800);b.y=clamp(b.y+dy,460)}
-  await save(b,d.old)
+  for(const row of d.rows)nodes.get(row.k)?.removeAttribute('transform')
+  if(Math.hypot(e.clientX-d.startX,e.clientY-d.startY)<5){
+   if(!d.editing&&d.rows.length===1&&d.old.body.type!=='pen')edit(d.old.body,d.old)
+   return
+  }
+  const [dx,dy]=shift(d.rows,x-d.x,y-d.y)
+  if(!dx&&!dy)return
+  const edits=d.rows.map(({k,revision,body})=>{
+   const b={...body}
+   if(b.points)b.points=b.points.map((v,i)=>v+(i%2?dy:dx))
+   else{b.x+=dx;b.y+=dy}
+   return {k,revision,parts:[b]}
+  })
+  if(d.editing){
+   const body=edits[0].parts[0]
+   busy=true
+   try{
+    if(await save(body,d.old)&&draft===d.editing){
+     draft.old={...d.old,revision:d.old.revision+1,body}
+     draft.body=body
+    }
+   }finally{busy=false}
+  }else if(edits.length===1)await save(edits[0].parts[0],d.old)
+  else await batch(edits)
  }
 }
 

@@ -431,6 +431,37 @@ export class Office {
       this.signalRoom(room,"drawing",{reset:true,epoch:token});
       return {epoch:token};
     }
+    if(b.edits!==undefined){
+      check(b.epoch===epoch,conflict);
+      this.throttle("ink"+uid,200,60000);
+      check(Array.isArray(b.edits)&&b.edits.length>0&&b.edits.length<=500);
+      const seen=new Set(),items=[];
+      let count=this.one("SELECT count(*) n FROM drawing WHERE room=?",room).n;
+      for(const {k,revision,parts} of b.edits){
+        check(typeof k==="string"&&!seen.has(k)&&Array.isArray(parts)&&parts.length<=500);
+        seen.add(k);
+        const old=this.one("SELECT revision,author,body FROM drawing WHERE room=? AND k=?",room,k);
+        check(old&&old.revision===revision,conflict);
+        const type=JSON.parse(old.body).type;
+        check(type==="pen"||parts.length<=1);
+        count+=parts.length-1;
+        if(!parts.length)items.push({epoch,k,revision:revision+1,author:old.author,body:null});
+        for(const [i,part] of parts.entries()){
+          const body=this.cleanInk(part);
+          check(body.type===type);
+          items.push({epoch,k:i?crypto.randomUUID():k,revision:i?1:revision+1,author:old.author,body});
+        }
+      }
+      check(count<=500,"分割後に500件を超えます。不要な線を消してください");
+      this.ctx.storage.transactionSync(()=>{
+        for(const item of items){
+          if(!item.body)this.run("DELETE FROM drawing WHERE room=? AND k=?",room,item.k);
+          else this.run("INSERT INTO drawing VALUES(?,?,?,?,?) ON CONFLICT(room,k) DO UPDATE SET body=excluded.body,revision=excluded.revision",room,item.k,JSON.stringify(item.body),item.revision,item.author);
+        }
+      });
+      this.signalRoom(room,"drawing",{items});
+      return {items};
+    }
     if(!b.change)return {epoch,items:this.all("SELECT k,body,revision,author FROM drawing WHERE room=? ORDER BY rowid",room).map(r=>({...r,body:JSON.parse(r.body)}))};
     check((b.epoch??"")===epoch,conflict);
     this.throttle("ink"+uid,200,60000);

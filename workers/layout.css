@@ -310,3 +310,15 @@ body[data-skin] #layoutCenter #room>.floorScroll:has(+.compactTalk){grid-row:2;a
 #inkRoom.typing:has(#inkSend :focus) #inkChat,#inkRoom.typing #inkLog{display:flex;flex-direction:column;flex:1}
 #inkRoom.typing #inkLog{display:block}
 #inkRoom.typing #inkLog span{white-space:pre-wrap;overflow-wrap:anywhere}
+
+#inkActions:not([hidden]),#inkErase:not([hidden]){display:flex;gap:5px;align-items:center}
+#inkActions:not([hidden]){padding:3px 8px;min-height:43px;border-bottom:1px solid #dde6f1;background:#f6f9ff}
+#inkHelp{flex:1;line-height:1.3;font-size:12px}
+#inkRoom #inkActions [hidden],#inkRoom #inkForm [hidden]{display:none}
+#inkRoom :is(#inkDelete,#inkDrop){color:#ad2041;border-color:#efb6c5}
+#ink .picked{outline:2px dashed #2869df;outline-offset:2px}
+#ink polyline.picked{filter:drop-shadow(0 0 4px #609ffa)}
+#inkRoom #inkForm textarea{min-width:0;flex:1 0 100%}
+#inkRoom #inkForm:not([hidden]){padding:5px 8px}
+#inkRoom #inkForm textarea{height:54px}
+@media(min-width:730px){#inkRoom #inkForm textarea{flex:1}}
