@@ -381,11 +381,26 @@ export class Office {
     const n=(v,max)=>num(v,max+1);
     check(["pen","note","text"].includes(type));
     const clean={type,color:n(color,4)};
+    if(body.z!==undefined)clean.z=n(body.z,1000000000);
+    const coord=(v,max)=>{
+      check(Number.isFinite(v)&&v>=0&&v<=max);
+      return Math.round(v*100)/100;
+    };
     if(type==="pen"){
       check(Array.isArray(body.points)&&body.points.length>=2&&body.points.length<=800&&body.points.length%2===0);
-      clean.points=body.points.map((v,i)=>n(v,i%2?600:1000));
+      clean.points=body.points.map((v,i)=>coord(v,i%2?600:1000));
     }else{
-      clean.x=n(body.x,800);clean.y=n(body.y,460);clean.text=str(body.text,120);check(clean.text);
+      const scale=body.scale??1,angle=body.angle??0;
+      check(Number.isFinite(scale)&&scale>=0.2&&scale<=4);
+      const rad=n(angle,359)*Math.PI/180,c=Math.abs(Math.cos(rad)),s=Math.abs(Math.sin(rad));
+      const w=(100*c+70*s)*scale,h=(70*c+100*s)*scale;
+      check(Number.isFinite(body.x)&&Number.isFinite(body.y));
+      const x=body.x+100,y=body.y+70;
+      check(x>=w-.01&&x<=1000-w+.01&&y>=h-.01&&y<=600-h+.01);
+      clean.x=body.x;clean.y=body.y;
+      if(scale!==1)clean.scale=scale;
+      if(angle)clean.angle=angle;
+      clean.text=str(body.text,120);check(clean.text);
     }
     return clean;
   }
@@ -437,17 +452,18 @@ export class Office {
       check(Array.isArray(b.edits)&&b.edits.length>0&&b.edits.length<=500);
       const seen=new Set(),items=[];
       let count=this.one("SELECT count(*) n FROM drawing WHERE room=?",room).n;
-      for(const {k,revision,parts} of b.edits){
+      for(const {k,revision,parts,z} of b.edits){
         check(typeof k==="string"&&!seen.has(k)&&Array.isArray(parts)&&parts.length<=500);
         seen.add(k);
         const old=this.one("SELECT revision,author,body FROM drawing WHERE room=? AND k=?",room,k);
         check(old&&old.revision===revision,conflict);
         const type=JSON.parse(old.body).type;
+        check(z===undefined||parts.length===1);
         check(type==="pen"||parts.length<=1);
         count+=parts.length-1;
         if(!parts.length)items.push({epoch,k,revision:revision+1,author:old.author,body:null});
         for(const [i,part] of parts.entries()){
-          const body=this.cleanInk(part);
+          const body=this.cleanInk(z===undefined?part:{...JSON.parse(old.body),z});
           check(body.type===type);
           items.push({epoch,k:i?crypto.randomUUID():k,revision:i?1:revision+1,author:old.author,body});
         }

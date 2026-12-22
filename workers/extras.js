@@ -65,6 +65,7 @@ function syncDrawing(){
 function drawingUI(){
  const room=areaKey()
  const icons=['M4 16 16 4l4 4L8 20l-5 1zM13 7l4 4','M4 7V4h16v3M12 4v16m-4 0h8','M4 4h16v11l-5 5H4zM15 20v-5h5','M5 3l15 10-7 1-4 6z','M3 14 14 3l7 7-10 10H9zM8 9l7 7m-4 4h10','M7 12V6a1.5 1.5 0 013 0v5-7a1.5 1.5 0 013 0v7-5a1.5 1.5 0 013 0v6-3a1.5 1.5 0 013 0v6q0 6-6 6h-1q-3 0-5-3l-4-6q0-3 4 0z']
+ icons.push('M3 3h10v10H3zM21 15a6 6 0 1 1-12 0 6 6 0 1 1 12 0')
  const icon=path=>'<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg>'
  modal(esc(roomTitle(room)),`<section id=inkRoom>
   <div class=inkTop><button onclick="openArea()">‹ 戻る</button><small id=inkStatus role=status>読込中…</small>
@@ -73,12 +74,18 @@ function drawingUI(){
   <div id=inkFiles hidden><button data-export="png">PNG保存</button><button data-export="pdf">PDF保存</button><button data-export="json">JSON保存</button><button id=inkImport>JSON読み込み</button><input hidden type=file id=inkFile accept=".json,application/json"><button id=inkClear>全消去</button></div>
   <button id=inkMax aria-label="最大化" title="最大化">${icon('M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6')}</button></div>
   <div class=inkWorkspace>
-  <nav aria-label="描画ツール">${['手書き','テキスト','付箋','移動・編集','消しゴム','スクロール'].map((l,i)=>'<button title="'+l+'" aria-label="'+l+'" data-tool="'+i+'">'+icon(icons[i])+'<span>'+['ペン','文字','付箋','移動','消す','手のひら'][i]+'</span></button>').join('')}</nav>
+  <nav aria-label="描画ツール">${['手書き','テキスト','付箋','移動・編集','消しゴム','スクロール','図形'].map((l,i)=>'<button title="'+l+'" aria-label="'+l+'" data-tool="'+i+'">'+icon(icons[i])+'<span>'+['ペン','文字','付箋','移動','消す','手のひら','図形'][i]+'</span></button>').join('')}</nav>
   <div class=inkPage>
   <div class=inkOptions><div id=inkColor role=group aria-label="色"></div><small id=inkHint></small>
   <div class=inkScale><button data-zoom="0.8" aria-label="縮小">−</button><button id=inkZoom data-zoom="0" title="原寸に戻す">100%</button><button data-zoom="1.25" aria-label="拡大">＋</button></div></div>
   <div id=inkActions hidden>
    <div id=inkErase hidden><button data-erase="part">部分消し</button><button data-erase="whole">丸ごと消す</button></div>
+   <select id=inkShape aria-label="図形の種類" hidden><option value="arrow">→ 矢印</option><option value="both">↔ 両矢印</option><option value="line">／ 直線</option><option value="rect">□ 四角形</option><option value="oval">○ 楕円</option><option value="triangle">△ 三角形</option><option value="diamond">◇ ひし形</option></select>
+   <div id=inkTransform hidden>
+    <button data-op="smaller" title="縮小" aria-label="縮小する">−</button><button data-op="larger" title="拡大" aria-label="拡大する">＋</button>
+    <button data-op="left" title="左に15度回転" aria-label="左に15度回転">↶</button><button data-op="right" title="右に15度回転" aria-label="右に15度回転">↷</button>
+    <button data-op="back" title="一つ後ろへ">背面へ</button><button data-op="front" title="一つ前へ">前面へ</button>
+   </div>
    <small id=inkHelp></small><button id=inkEdit hidden>編集</button><button id=inkDelete hidden>削除</button>
   </div>
   <form id=inkForm hidden><textarea maxlength=120 rows=2 aria-label="ボードの文字" placeholder="120文字まで" required></textarea><button class=primary>保存</button><button type=button>キャンセル</button><button id=inkDrop type=button>削除</button></form>
@@ -206,7 +213,7 @@ function drawingUI(){
  }
  function cancelDrag(){
   drag?.line?.remove()
-  for(const row of drag?.rows||[])nodes.get(row.k)?.removeAttribute('transform')
+  for(const row of drag?.rows||[])previewShift(row,0,0)
   drag=null
  }
  function finishPointer(e){
@@ -222,7 +229,7 @@ function drawingUI(){
  }
  function current(){
   if(!ready||pending||drag||loading||draft||busy)throw Error('編集中の操作や保存が終わってから実行してください')
-  return Array.from(items.values(),i=>i.body)
+  return ordered().map(i=>i.body)
  }
  function exportBoard(format){
   const rows=current()
@@ -241,7 +248,10 @@ function drawingUI(){
     ctx.strokeStyle=colors[b.color];ctx.beginPath()
     for(let i=0;i<b.points.length;i+=2)ctx.lineTo(b.points[i],b.points[i+1])
     ctx.stroke()
-   }else paintLabel(ctx,b,b.x,b.y)
+   }else{
+    ctx.save();ctx.translate(b.x+100,b.y+70);ctx.rotate((b.angle||0)*Math.PI/180);ctx.scale(b.scale||1,b.scale||1)
+    paintLabel(ctx,b,-100,-70);ctx.restore()
+   }
   }
   c.toBlob(async blob=>{
    if(!blob){status.textContent='画像化できませんでした';return}
@@ -287,8 +297,8 @@ function drawingUI(){
  file.onchange=()=>opRun(async()=>{
   const f=file.files[0];file.value=''
   if(!f)return
-  const invalid=Error('このボードから保存したJSON（500件、2MB以内）を選んでください')
-  if(f.size>2000000)throw invalid
+  const invalid=Error('このボードから保存したJSON（500件、4MB以内）を選んでください')
+  if(f.size>4000000)throw invalid
   let data
   try{data=JSON.parse(await f.text())}catch{throw invalid}
   if(data?.format!=='office-board-v1'||!Array.isArray(data.items)||data.items.length>500)throw invalid
@@ -312,6 +322,12 @@ function drawingUI(){
   node.dataset.key=k
   if(nodes.has(k))nodes.get(k).replaceWith(node);else svg.append(node)
   nodes.set(k,node)
+  if(!b.points){
+   const cx=b.x+100,cy=b.y+70
+   node.dataset.base='translate('+cx+' '+cy+') rotate('+(b.angle||0)+') scale('+(b.scale||1)+') translate('+(-cx)+' '+(-cy)+')'
+   node.setAttribute('transform',node.dataset.base)
+  }
+  queueOrder()
   node.classList.toggle('picked',selected.has(k))
  }
  function apply(item){
@@ -335,6 +351,7 @@ function drawingUI(){
  const selected=new Set()
  host.refresh()
  async function save(body,old){
+  if(body&&!old)body={...body,z:(ordered().at(-1)?.body.z||0)+1}
   const change={body,k:old?.k||Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join(''),revision:old?.revision||0}
   status.textContent='保存中…';pending++
   try{
@@ -352,10 +369,13 @@ function drawingUI(){
   const list=rows()
   actionsBar.hidden=!!draft||tool===0||tool===5
   $('inkErase').hidden=tool!==4
+  $('inkShape').hidden=tool!==6
+  $('inkTransform').hidden=!list.length
+  help.hidden=!!list.length
   editButton.hidden=list.length!==1||list[0].body.type==='pen'
   deleteButton.hidden=!list.length
-  help.textContent=tool===4?(erase==='part'?'線をなぞって消す':'対象をタップ') :
-   list.length?list.length+'件選択中 ・ ドラッグで移動':tool===3?'タップで編集 ・ ドラッグで移動 ・ 囲んで複数選択':'空白に追加 ・ タップで編集 ・ ドラッグで移動'
+  help.textContent=tool===6?'ドラッグで作成':tool===4?(erase==='part'?'線をなぞって消す':'対象をタップ') :
+   list.length?list.length+'件選択中 ・ ドラッグで移動':tool===3?'タップで選択 ・ ドラッグで移動 ・ 囲んで複数選択':'空白に追加 ・ タップで編集 ・ ドラッグで移動'
   host.querySelectorAll('[data-erase]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.erase===erase))
  }
  function selectRows(list){
@@ -367,11 +387,12 @@ function drawingUI(){
  async function batch(edits){
   if(!edits.length)return
   busy=true;status.textContent='保存中…'
+  actionsBar.inert=true
   try{
    const r=await api('drawing',{room,epoch,edits})
    r.items.forEach(host.accept);status.textContent='保存済み'
   }catch(e){await host.refresh();alert(e.message)}
-  finally{busy=false;actions()}
+  finally{busy=false;actionsBar.inert=false;actions()}
  }
  deleteButton.onclick=()=>batch(rows().map(({k,revision})=>({k,revision,parts:[]})))
  editButton.onclick=()=>{const [row]=rows();if(row)edit(row.body,row)}
@@ -386,7 +407,7 @@ function drawingUI(){
   }
   cancelDrag();tool=n;selectRows([])
   host.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.tool===n))
-  $('inkHint').textContent=['ドラッグして描きます。','文字をタップで編集、ドラッグで移動。','付箋をタップで編集、ドラッグで移動。','線や図形も移動できます。','消し方を選んでください。','ドラッグでスクロールできます。'][n]
+  $('inkHint').textContent=['ドラッグして描きます。','文字をタップで編集、ドラッグで移動。','付箋をタップで編集、ドラッグで移動。','線や図形も移動できます。','消し方を選んでください。','ドラッグでスクロールできます。','種類を選び、始点から終点までドラッグします。'][n]
   svg.style.touchAction='none'
   svg.style.cursor=n===5?'grab':n===3?'move':n===4?'pointer':'crosshair'
  }
@@ -414,17 +435,126 @@ function drawingUI(){
   const r=svg.getBoundingClientRect()
   return [clamp((e.clientX-r.left)*1000/r.width,1000),clamp((e.clientY-r.top)*600/r.height,600)]
  }
+ function shapePath(d,x,y){
+  const a=d.x,b=d.y,m=(a+x)/2,n=(b+y)/2,p=[]
+  switch(d.shape){
+   case 'rect':return [a,b,x,b,x,y,a,y,a,b]
+   case 'triangle':return [m,b,x,y,a,y,m,b]
+   case 'diamond':return [m,b,x,n,m,y,a,n,m,b]
+   case 'oval':
+    for(let i=0;i<=80;i++)p.push(m+(x-m)*Math.cos(i*Math.PI/40),n+(y-n)*Math.sin(i*Math.PI/40))
+    break
+   default:{
+    const angle=Math.atan2(y-b,x-a),size=Math.min(22,Math.hypot(x-a,y-b)*.3)
+    function tip(u,v,t){
+     for(const offset of [-.5,.5])p.push(u-size*Math.cos(t+offset),v-size*Math.sin(t+offset),u,v)
+    }
+    p.push(a,b)
+    if(d.shape==='both')tip(a,b,angle+Math.PI)
+    p.push(x,y)
+    if(d.shape!=='line')tip(x,y,angle)
+   }
+  }
+  return p.map((v,i)=>Math.min(i%2?600:1000,Math.max(0,v)))
+ }
+ function inLabel(b,x,y){
+  const a=(b.angle||0)*Math.PI/180,c=Math.cos(a),s=Math.sin(a),k=b.scale||1
+  const dx=x-b.x-100,dy=y-b.y-70
+  return Math.abs(dx*c+dy*s)<=100*k&&Math.abs(dy*c-dx*s)<=70*k
+ }
+ function previewShift(row,x,y){
+  const n=nodes.get(row.k)
+  if(n)n.setAttribute('transform','translate('+x+' '+y+') '+(n.dataset.base||''))
+ }
+ function ordered(){
+  return [...items.values()].sort((a,b)=>(a.body.z||0)-(b.body.z||0))
+ }
+ let sorting=false
+ function queueOrder(){
+  if(sorting)return
+  sorting=true
+  queueMicrotask(()=>{
+   sorting=false
+   let before=svg.firstElementChild
+   for(const row of ordered()){
+    const node=nodes.get(row.k)
+    if(node!==before)svg.insertBefore(node,before)
+    before=node.nextElementSibling
+   }
+  })
+ }
+ function layer(direction){
+  const stack=ordered()
+  if(direction>0)stack.reverse()
+  let changed=false
+  for(let i=1;i<stack.length;i++){
+   if(selected.has(stack[i].k)&&!selected.has(stack[i-1].k)){
+    const row=stack[i];stack[i]=stack[i-1];stack[i-1]=row;changed=true
+   }
+  }
+  if(!changed)return
+  if(direction>0)stack.reverse()
+  const edits=[]
+  stack.forEach(({k,body,revision},i)=>{
+   if((body.z||0)!==i)edits.push({k,revision,z:i,parts:[null]})
+  })
+  return batch(edits)
+ }
+ function extent(list){
+  const corners=list.map(bounds)
+  return [Math.min(...corners.map(p=>p[0])),Math.min(...corners.map(p=>p[1])),
+   Math.max(...corners.map(p=>p[2])),Math.max(...corners.map(p=>p[3]))]
+ }
+ function transformSelection(op){
+  if(busy||pending||drag||loading||draft||!selected.size)return
+  if(op==='back'||op==='front')return layer(op==='front'?1:-1)
+  const list=rows(),[left,top,right,bottom]=extent(list)
+  const x=(left+right)/2,y=(top+bottom)/2
+  const factor=op==='larger'?1.2:op==='smaller'?1/1.2:1
+  const angle=op==='left'?-15:op==='right'?15:0
+  const s=Math.sin(angle*Math.PI/180)*factor,c=Math.cos(angle*Math.PI/180)*factor
+  const rotate=(u,v)=>[x+(u-x)*c-(v-y)*s,y+(u-x)*s+(v-y)*c]
+  const edits=[]
+  for(const {k,revision,body} of list){
+   const b={...body}
+   if(b.points){
+    b.points=[]
+    for(let i=0;i<body.points.length;i+=2)b.points.push(...rotate(body.points[i],body.points[i+1]))
+   }else{
+    const [cx,cy]=rotate(body.x+100,body.y+70)
+    b.x=cx-100;b.y=cy-70;b.angle=((b.angle||0)+angle+360)%360
+    b.scale=Math.round((b.scale||1)*factor*1000000)/1000000
+    if(b.scale<.2||b.scale>4)return alert('文字と付箋の倍率は20〜400%です')
+   }
+   edits.push({k,revision,body:b,parts:[b]})
+  }
+  const [l,t,r,bottomEdge]=extent(edits)
+  if(r-l>1000||bottomEdge-t>600)return alert('ボードに収まるように少し縮小してください')
+  if(factor<1&&Math.max(r-l,bottomEdge-t)<5)return
+  const dx=Math.max(-l,Math.min(0,1000-r)),dy=Math.max(-t,Math.min(0,600-bottomEdge))
+  for(const {body:b} of edits){
+   if(b.points)b.points=b.points.map((v,i)=>Math.max(0,Math.min(i%2?600:1000,v+(i%2?dy:dx))))
+   else{b.x+=dx;b.y+=dy}
+  }
+  return batch(edits.map(({k,revision,parts})=>({k,revision,parts})))
+ }
+ host.querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>transformSelection(b.dataset.op))
+
  function bounds({body:b}){
-  if(!b.points)return [b.x,b.y,b.x+200,b.y+140]
+  if(!b.points){
+   const a=(b.angle||0)*Math.PI/180,c=Math.abs(Math.cos(a)),s=Math.abs(Math.sin(a))
+   const w=(100*c+70*s)*(b.scale||1),h=(70*c+100*s)*(b.scale||1)
+   return [b.x+100-w,b.y+70-h,b.x+100+w,b.y+70+h]
+  }
   const xs=b.points.filter((_,i)=>!(i%2)),ys=b.points.filter((_,i)=>i%2)
   return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]
  }
  function hit(x,y,r){
   let inner=null,best=null,dist=r
-  for(const row of [...items.values()].reverse()){
+  for(const row of ordered().reverse()){
    const b=row.body,p=b.points
    if(!p){
-    if(x>=b.x&&x<=b.x+200&&y>=b.y&&y<=b.y+140)return best||row
+    if(inLabel(b,x,y))return best||row
     continue
    }
    let inside=false
@@ -497,7 +627,7 @@ function drawingUI(){
   if(e.button!==0||busy||loading||!ready)return
   if(draft){
    const [x,y]=point(e),old=draft.old
-   if(old&&!drag&&x>=old.body.x&&x<=old.body.x+200&&y>=old.body.y&&y<=old.body.y+140){
+   if(old&&!drag&&inLabel(old.body,x,y)){
     svg.setPointerCapture(e.pointerId)
     drag={id:e.pointerId,x,y,old,rows:[old],editing:draft,startX:e.clientX,startY:e.clientY}
     return
@@ -532,7 +662,8 @@ function drawingUI(){
    drag.rows=rows()
    return
   }
-  if(tool!==0){drag.tap=tool;return}
+  if(tool===6)drag.shape=$('inkShape').value
+  else if(tool!==0){drag.tap=tool;return}
   drag.line=make('polyline',{fill:'none',stroke:colors[color()],'stroke-width':4,'stroke-linecap':'round'})
   drag.points=[x,y];svg.append(drag.line)
  }
@@ -550,12 +681,13 @@ function drawingUI(){
   if(d.box){
    for(const [name,v] of Object.entries({x:Math.min(d.x,x),y:Math.min(d.y,y),width:Math.abs(x-d.x),height:Math.abs(y-d.y)}))d.line.setAttribute(name,v)
   }else if(d.line){
-   if(d.points.length<800)d.points.push(x,y)
+   if(d.shape)d.points=shapePath(d,x,y)
+   else if(d.points.length<800)d.points.push(x,y)
    else d.points.splice(-2,2,x,y)
    d.line.setAttribute('points',d.points.join(' '))
   }else{
    const [dx,dy]=shift(d.rows,x-d.x,y-d.y)
-   for(const row of d.rows)nodes.get(row.k)?.setAttribute('transform','translate('+dx+' '+dy+')')
+   for(const row of d.rows)previewShift(row,dx,dy)
   }
  }
  svg.onpointercancel=e=>{
@@ -583,12 +715,15 @@ function drawingUI(){
    return edit({type:d.tap===1?'text':'note',x:clamp(x,800),y:clamp(y,460),color:color()})
   }
   if(d.line){
-   if(d.points.length===2)d.points.push(x,y)
+   if(d.shape){
+    if(Math.hypot(x-d.x,y-d.y)<5){d.line.remove();return}
+    d.points=shapePath(d,x,y)
+   }else if(d.points.length===2)d.points.push(x,y)
    await save({type:'pen',points:d.points,color:color()});d.line.remove();return
   }
-  for(const row of d.rows)nodes.get(row.k)?.removeAttribute('transform')
+  for(const row of d.rows)previewShift(row,0,0)
   if(Math.hypot(e.clientX-d.startX,e.clientY-d.startY)<5){
-   if(!d.editing&&d.rows.length===1&&d.old.body.type!=='pen')edit(d.old.body,d.old)
+   if(tool!==3&&!d.editing&&d.rows.length===1&&d.old.body.type!=='pen')edit(d.old.body,d.old)
    return
   }
   const [dx,dy]=shift(d.rows,x-d.x,y-d.y)

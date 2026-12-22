@@ -322,3 +322,18 @@ body[data-skin] #layoutCenter #room>.floorScroll:has(+.compactTalk){grid-row:2;a
 #inkRoom #inkForm:not([hidden]){padding:5px 8px}
 #inkRoom #inkForm textarea{height:54px}
 @media(min-width:730px){#inkRoom #inkForm textarea{flex:1}}
+
+#inkTransform:not([hidden]){display:flex;gap:4px;align-items:center}
+#inkRoom #inkTransform button{padding:4px 9px;min-width:35px}
+#inkRoom #inkTransform button:nth-child(-n+4){font-size:18px;line-height:1}
+#inkRoom #inkShape{font-size:14px;padding:5px 9px}
+#inkRoom #inkActions{overflow-x:auto;flex:none;white-space:nowrap}
+#inkRoom #inkActions #inkHelp{white-space:normal}
+#inkRoom #inkActions [hidden]{display:none}
+@media(max-width:720px){
+ #inkRoom nav button{min-width:40px;font-size:10px}
+ #inkRoom #inkActions:not([hidden]){padding:3px;gap:3px}
+ #inkTransform:not([hidden]){gap:2px}
+ #inkRoom #inkActions button{padding:3px 5px;font-size:12px}
+ #inkRoom #inkTransform button:nth-child(-n+4){min-width:32px;font-size:17px}
+}
