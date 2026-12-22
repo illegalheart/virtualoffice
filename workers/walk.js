@@ -420,6 +420,7 @@ function mountQuickProfile(bar,last){
    await update('quickProfile',patch)
    if('note' in patch||patch.until)sync(true)
    else until.value=until.defaultValue=''
+   if(form.dataset.folding)form.querySelector('.closeProfile')?.click()
    toast('note' in patch||patch.until?'ひとこと・戻り予定を保存しました':'戻り予定を削除しました')
   }catch(e){alert(e.message)}
   finally{form.busy=save.disabled=note.readOnly=until.readOnly=false;sync()}

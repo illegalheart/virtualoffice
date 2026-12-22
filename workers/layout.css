@@ -31,7 +31,6 @@ body[data-skin] #tools :is(.running,.hasItems,#notice){color:#172945;background:
 #spaceRail{padding:15px 0;margin:9px 0;border-block:1px solid #8b9ab356}
 #spaceRail small{display:block;margin:0 12px 8px;color:inherit;opacity:.82;font-weight:bold}
 #spaceRail button{margin-top:3px}
-body[data-skin] #tools #layoutBack{border-top:1px solid #8b9ab356;border-radius:0;font-size:13px}
 body[data-skin] #tools #inbox:before{content:"✉";font-size:19px}
 body[data-skin] #tools #roomChat:before{content:"◫";font-size:20px}
 body[data-skin] main{margin:0 auto 0 var(--rail);padding:14px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr) clamp(288px,23vw,390px);align-items:start}
@@ -133,3 +132,99 @@ body[data-skin] #layoutStatus[open] #states{display:flex}
  body[data-skin] #layoutInfo{display:flex}
 }
 body[data-skin] #side>button[onclick^="editMyLabel"]{font-size:12px;background:transparent;color:var(--muted);border:0}
+
+/* The map yields height to its composer, including when the browser is maximized. */
+body[data-skin] #layoutStatus[open] #states{
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));min-width:min(350px,96vw);gap:4px;
+ background:var(--paper);border:1px solid var(--line);color:var(--ink);max-height:70dvh;overflow:auto
+}
+#layoutStatus #states button{display:flex;align-items:center;justify-content:flex-start;gap:6px;padding:12px 8px;white-space:nowrap;font-size:13px}
+#layoutStatus #states button:before{content:"";width:9px;height:9px;flex:none;border-radius:50%;background:var(--status-color);box-shadow:0 0 0 1px #ffffff88}
+#layoutStatus #states button:hover{background:var(--canvas)}
+#layoutStatus #states button[aria-pressed=true]{background:var(--accent);color:#fff}
+body[data-skin] #layoutCenter:has(.compactTalk){
+ height:calc(100dvh - var(--bar) - 28px);min-height:320px;
+ display:flex;flex-direction:column
+}
+#layoutCenter #layoutBar{flex:none}
+body[data-skin] #layoutCenter #room:has(.compactTalk){
+ flex:1;min-height:0;grid-template-rows:auto minmax(0,1fr) auto;
+ grid-template-columns:minmax(0,1fr);background:var(--canvas);align-content:stretch;overflow:hidden
+}
+#layoutCenter .mapViewport{
+ grid-row:2;align-self:stretch;container-type:size;display:grid;place-items:center;min-width:0;min-height:0;overflow:auto
+}
+#layoutCenter .mapViewport #stage{width:min(100cqw,133.333cqh);color:#142344}
+#layoutCenter .mapViewport #stage.playSpace{width:min(100cqw,200cqh)}
+body[data-skin] #layoutCenter #room>.floorScroll:has(+.compactTalk){grid-row:2;align-self:stretch;min-height:0;max-height:none!important}
+#layoutCenter #room>.floorTools{margin:0!important;gap:4px}
+#layoutCenter #room>.floorTools button{padding:6px 9px;font-size:12px}
+#layoutCenter #room .compactTalk{
+ grid-row:3;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px;
+ background:var(--paper);color:var(--ink);border-color:var(--line);
+ position:relative;container-type:inline-size;z-index:2010
+}
+#room .compactTalk #speechHelp{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#room .compactTalk [hidden]{display:none!important}
+#layoutCenter #room .compactTalk .row{margin:0;gap:5px;color:inherit;flex-wrap:nowrap;align-items:center}
+#room .compactTalk .reactionSet,#room .quickActions{display:flex;gap:3px;align-items:center;position:relative}
+#layoutCenter #room .quick .reactionSet button{width:30px;height:34px;font-size:16px;border-color:var(--line);padding:0;border-radius:8px}
+#layoutCenter .compactTalk .quick label{font-size:12px;gap:3px;white-space:nowrap;margin:0 3px}
+#layoutCenter .compactTalk #nearby{margin:0;accent-color:var(--accent);width:15px;height:15px}
+#layoutCenter #room .quick .phraseMenu{font-size:12px;padding:6px 3px;width:76px;height:34px}
+#room .reactionPop{position:absolute;bottom:calc(100% + 8px);left:0;display:grid;grid-template-columns:repeat(4,1fr);gap:5px;background:var(--paper);padding:9px;border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 26px #17294526;z-index:3}
+#room .narrowEmote{display:none}
+#layoutCenter #room .compactTalk form.row{flex:1 1 185px;min-width:0;border:1px solid var(--line);border-radius:12px;padding:3px}
+#room .compactTalk form.row:focus-within{border-color:var(--accent)}
+#room .compactTalk #speech{width:0;min-width:0;height:34px;padding:4px 6px;flex:1;font-size:14px;outline:none;border:0;background:transparent;color:var(--ink)}
+#room .compactTalk form.row button{width:34px;height:34px;display:grid;place-items:center;padding:0;border-radius:9px}
+#room .compactTalk form.row .eraseSpeech{border:0;background:transparent;color:#c34657;width:25px}
+#room .compactTalk .speechExpiry{font-size:11px;color:var(--muted);white-space:nowrap}
+#room .quickActions button{border:none;background:none;display:flex;align-items:center;gap:4px;padding:8px 6px;white-space:nowrap;font-size:13px}
+#room .quickActions button:hover,#room .quickActions button[aria-expanded=true]{background:var(--canvas)}
+#room .compactTalk .areaButton{padding:8px;white-space:nowrap}
+#room .compactTalk .quickProfile{
+ position:absolute;bottom:100%;right:6px;left:6px;padding:14px;background:var(--paper);
+ border:1px solid var(--line);border-radius:14px;box-shadow:0 -4px 28px #0b235523;
+ max-height:min(48dvh,300px);overflow:auto;z-index:4
+}
+#room .quickProfile label{color:var(--ink)}
+#room .compactTalk [data-speaker]{position:absolute;bottom:100%;background:var(--paper);padding:6px;max-width:100%;overflow-wrap:anywhere}
+@container (max-width:935px){
+ #room .compactTalk .speechExpiry{display:none}
+}
+@container (max-width:780px){
+ #layoutCenter #room .quick .reactionSet>button:not(.moreEmotes){display:none}
+ #room .narrowEmote{display:block}
+ #room .quickActions button{font-size:12px;padding:7px 3px}
+}
+@container (max-width:650px){
+ #layoutCenter #room .compactTalk form.row{order:5;flex:1 0 100%}
+ #layoutCenter #room .compactTalk .quick{flex:auto}
+ #room .quickActions{margin-left:auto}
+ #room .compactTalk #speech{font-size:16px}
+ #layoutCenter #room .quick .phraseMenu{width:69px}
+ #room .quickActions button svg{display:none}
+}
+@container (max-width:370px){
+ #layoutCenter #room .compactTalk .quick{gap:2px}
+ #layoutCenter .compactTalk .quick label{font-size:11px;margin:0}
+ #room .quickActions button{font-size:11px;padding:6px 2px}
+ #room .quickActions{gap:1px}
+}
+@media(max-width:960px){
+ body[data-skin] #layoutCenter:has(.compactTalk){height:auto;max-height:calc(100dvh - var(--bar) - 86px - env(safe-area-inset-bottom));min-height:0}
+ body[data-skin] #layoutCenter #room:has(.compactTalk){flex:1 1 auto}
+ body[data-skin] #layoutCenter #room:has(.compactTalk) .mapViewport{height:auto;aspect-ratio:4/3;width:100%;max-height:100%;align-self:center}
+ body[data-skin] #layoutCenter #room:has(.compactTalk) .mapViewport:has(.playSpace){aspect-ratio:2}
+ body[data-skin] #layoutCenter #room:has(.compactTalk) .floorScroll{height:40dvh}
+ #layoutCenter #room .compactTalk{padding:6px;gap:5px}
+ #layoutCenter #room .compactTalk .areaButton{flex:1 0 100%}
+}
+@media(max-width:720px){
+ #layoutCenter #room>.floorTools{display:flex;flex-wrap:wrap;justify-content:center!important;padding:5px}
+ #layoutCenter #room>.floorTools button{flex:1 0 auto;white-space:nowrap;padding:7px 5px}
+ #layoutCenter #room>.floorTools strong{font-size:12px;margin:0 3px}
+ #layoutCenter #room>.floorTools button[onclick="searchPeople()"]{display:none}
+ #room .quickActions button{min-height:34px}
+}

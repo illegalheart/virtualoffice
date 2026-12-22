@@ -1,4 +1,4 @@
-// The opt-in shell wraps existing controls. Classic leaves their DOM intact.
+// New sessions default to navy. Keep the URL-only recovery path.
 const officeSkins={
  navy:['ミッドナイトネイビー','#152c4c','#2460cc'],
  teal:['オーシャンティール','#d8f6ee','#007568'],
@@ -9,16 +9,15 @@ const officeSkins={
 function layoutKey(){return 'office-layout-v1:'+uid}
 function chooseLayout(name){
  try{
-  if(name==='classic')localStorage.removeItem(layoutKey())
-  else localStorage.setItem(layoutKey(),name)
+  if(!Object.hasOwn(officeSkins,name))return
+  localStorage.setItem(layoutKey(),name)
  }catch{toast('ブラウザーの保存設定を確認してください');return}
  location.reload()
 }
 function layoutSettings(){
- const active=document.body.dataset.skin||'classic'
+ const active=document.body.dataset.skin||'navy'
  modal('画面デザイン',`<p>このブラウザーの自分の画面に適用します。切り替えるとページを再読み込みします。</p>
- <button class="wide" id=backClassic onclick="chooseLayout('classic')">↶ クラシックに戻す ${active==='classic'?'✓':''}</button>
- <h3>新しいレイアウト</h3>
+ <h3>配色を選択</h3>
  ${Object.entries(officeSkins).map(([key,[name,base,accent]])=>`<button class="wide skinChoice" data-choice="${key}" aria-pressed="${active===key}" onclick="chooseLayout('${key}')"><i style="background:linear-gradient(110deg,${base} 50%,${accent} 50%)"></i>${name}${active===key?' ✓':''}</button>`).join('')}
  <small>座席・アバター・チャットの履歴はそのままです。未送信の入力は切り替える前に保存してください。</small>`)
 }
@@ -40,14 +39,13 @@ function setupLayout(){
  let skin
  try{
   if(url.searchParams.get('ui')==='classic'){
-   localStorage.removeItem(layoutKey())
    url.searchParams.delete('ui')
    history.replaceState(null,'',url)
    return
   }
   skin=localStorage.getItem(layoutKey())
- }catch{return}
- if(!Object.hasOwn(officeSkins,skin))return
+ }catch{}
+ if(!Object.hasOwn(officeSkins,skin))skin='navy'
  const body=document.body,tools=$('tools'),room=$('room'),head=document.querySelector('header')
  const button=(id,name,icon,fn)=>{
   const b=document.createElement('button')
@@ -97,13 +95,17 @@ function setupLayout(){
   layoutDetail()
  })
  tools.append(overview)
- tools.append(button('layoutBack','クラシックに戻す','palette',layoutSettings))
  body.dataset.skin=skin
  layoutRender()
 }
 function layoutRender(){
  if(!document.body.dataset.skin)return
  queueMicrotask(()=>{
+  arrangeOfficeDock()
+  const state=$('states')
+  if(state.querySelector('select')){
+   state.innerHTML=[-1,0,1,2,3,5,6,7,4].map(i=>'<button type="button" style="--status-color:'+(colors[i]||'#667fa6')+'" aria-pressed="'+(me().mode===i)+'" onclick="setMode('+i+')">'+(statuses[i]||'自動')+'</button>').join('')
+  }
   const talk=$('side').querySelector('button[onclick="chat(pick)"]')
   const wave=$('side').querySelector('button[onclick="ping(0)"]')?.parentElement
   if(talk&&wave)talk.after(wave)
@@ -121,11 +123,88 @@ function layoutRender(){
  $('layoutOnline').textContent=g>=0&&g<100?'● '+data.people.filter(x=>!x.deleted&&x.g===g&&visible(x)).length+'人オンライン':''
  $('layoutMode').textContent=(statuses[st(me())]||'自動')+' ▾'
  $('layoutMode').style.setProperty('--dot',colors[st(me())]||'#8096b3')
- if($('tools').lastElementChild!==$('layoutBack'))$('tools').append($('layoutBack'))
  if(pick<0&&g!==-1)document.body.classList.remove('detailOpen')
  $('layoutMode').title='ステータスの変更'
  $('layoutMode').setAttribute('aria-label','ステータスの変更 '+statuses[st(me())])
 }
 function layoutDetail(){
  if(document.body.dataset.skin&&matchMedia('(max-width: 960px)').matches){document.body.classList.add('detailOpen');$('side').scrollTop=0}
+}
+
+// Keep the map and the composer in separate rows. Only the map may scroll.
+function arrangeOfficeDock(){
+ const panel=$('room'),bar=panel.querySelector('.talkBar')
+ if(!bar||bar.classList.contains('compactTalk'))return
+ const stage=$('stage')
+ if(stage&&!stage.classList.contains('large')){
+  const view=document.createElement('div')
+  view.className='mapViewport'
+  stage.before(view)
+  view.append(stage)
+ }
+ bar.classList.add('compactTalk')
+ const quick=bar.querySelector('.quick'),form=bar.querySelector('form.row')
+ const profile=bar.querySelector('.quickProfile'),speech=form.querySelector('#speech')
+ const area=quick.querySelector('.areaButton')
+ if(area)bar.prepend(area)
+ const reactions=document.createElement('div')
+ reactions.className='reactionSet'
+ const extra=document.createElement('div')
+ extra.className='reactionPop'
+ extra.hidden=true
+ Array.from(quick.querySelectorAll('button')).forEach((b,i)=>(i<4?reactions:extra).append(b))
+ for(const b of Array.from(reactions.children).reverse()){
+  const copy=b.cloneNode(true);copy.className='narrowEmote';copy.onclick=()=>b.click();extra.prepend(copy)
+ }
+ const toggle=document.createElement('button')
+ toggle.type='button';toggle.className='moreEmotes';toggle.textContent='☺'
+ toggle.setAttribute('aria-label','リアクションを選択')
+ toggle.setAttribute('aria-expanded','false')
+ const show=on=>{
+  extra.hidden=!on
+  toggle.setAttribute('aria-expanded',String(on))
+ }
+ toggle.onclick=()=>show(extra.hidden)
+ extra.onclick=()=>show(false)
+ reactions.append(toggle,extra)
+ quick.prepend(reactions)
+ const menu=quick.querySelector('.phraseMenu')
+ if(menu)menu.options[0].textContent='定型文'
+ const send=form.querySelector('.primary')
+ send.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 3l19 9-19 9 2-8 11-1-11-1z"/></svg>'
+ send.title='送信';send.setAttribute('aria-label','送信')
+ const clear=form.querySelector('.eraseSpeech')
+ clear.setAttribute('aria-label','発言を消す')
+ clear.innerHTML='<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>'
+ const hint=bar.querySelector('small')
+ speech.title=hint.textContent
+ speech.setAttribute('aria-describedby','speechHelp')
+ hint.id='speechHelp'
+ const ttl=document.createElement('span')
+ ttl.textContent='1分で消えます';ttl.className='speechExpiry'
+ speech.after(ttl)
+ const actions=document.createElement('div')
+ actions.className='quickActions'
+ profile.before(actions)
+ const close=document.createElement('button')
+ close.type='button';close.textContent='×';close.setAttribute('aria-label','編集を閉じる')
+ profile.querySelector('.closeProfile')?.remove()
+ close.className='closeProfile';profile.append(close)
+ function edit(field){
+  profile.hidden=!field
+  for(const btn of actions.children)btn.setAttribute('aria-expanded',String(btn.dataset.field===field))
+  if(field)profile.elements[field].focus({preventScroll:true})
+ }
+ for(const [key,text,path] of [['note','ひとこと','M4 16L16 4l4 4L8 20H4z M13 7l4 4'],['until','戻り予定','M12 3a9 9 0 1 0 .01 0M12 7v6l4 2']]){
+  const b=document.createElement('button')
+  b.type='button';b.dataset.field=key
+  b.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="'+path+'"/></svg>'+text
+  b.setAttribute('aria-expanded',String(!profile.hidden&&document.activeElement===profile.elements[key]))
+  b.onclick=()=>{show(false);edit(b.getAttribute('aria-expanded')==='true'?null:key)}
+  actions.append(b)
+ }
+ if(!profile.dataset.folding){profile.dataset.folding='1';profile.hidden=true}
+ close.onclick=()=>edit(null)
+ bar.addEventListener('keydown',e=>{if(e.key==='Escape'){show(false);edit(null)}})
+ bar.addEventListener('focusin',e=>{if(!reactions.contains(e.target))show(false)})
 }
