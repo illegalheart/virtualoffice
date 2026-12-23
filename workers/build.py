@@ -21,6 +21,9 @@ TEAM = next(d for d in (os.path.join(ROOT, "source", "team"),
                         os.path.join(ROOT, "..", "team")) if os.path.isdir(d))
 
 PATCHES = [
+    ("function searchPeople(){modal('名前で検索',",
+     "function searchPeople(focusSearch=true){modal(focusSearch?'名前で検索':'メンバー',"),
+    ("findPeople();$('query').focus()", "findPeople();if(focusSearch)$('query').focus()"),
     # 最初のマスター登録でもコード欄を出す (招待コード欄を流用)
     ("(config.first?'':label('招待コード','code',''))",
      "label(config.first?'セットアップコード':'招待コード','code','')"),

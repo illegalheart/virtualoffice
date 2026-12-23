@@ -58,7 +58,7 @@ function setupLayout(){
  const rail=document.createElement('div')
  rail.id='spaceRail'
  const home=button('layoutHome','オフィス','home',()=>openView(me().g))
- const find=button('layoutFind','メンバー','people',searchPeople)
+ const find=button('layoutFind','メンバー','people',()=>searchPeople(false))
  tools.prepend(home,$('inbox'),$('roomChat'),find,rail)
  const ai=document.createElement('button')
  ai.id='aiLaunch';ai.textContent='✦ AIチャット';ai.onclick=()=>{close();opRun(openAIChat)}
@@ -76,7 +76,7 @@ function setupLayout(){
  room.before(center);center.append(bar,room)
  const dock=document.createElement('nav')
  dock.id='layoutDock'
- dock.append(button('dockHome','オフィス','home',()=>openView(me().g)),button('dockMail','受信箱','mail',inbox.bind(null,'direct','')),button('dockPeople','メンバー','people',searchPeople),button('dockMore','その他','menu',()=>{
+ dock.append(button('dockHome','オフィス','home',()=>openView(me().g)),button('dockMail','受信箱','mail',inbox.bind(null,'direct','')),button('dockPeople','メンバー','people',()=>searchPeople(false)),button('dockMore','その他','menu',()=>{
   body.classList.remove('detailOpen');body.classList.toggle('drawerOpen')
  }))
  body.append(dock)
