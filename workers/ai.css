@@ -80,7 +80,7 @@
 #aiSettings [data-pool] summary{padding:5px 0}
 #aiOptions{display:grid;gap:7px}
 #aiCompact{display:none}
-@media(max-width:700px),(max-height:510px) and (max-width:1000px){
+@media all{
  #aiCompact{display:flex;justify-content:space-between;align-items:center;gap:6px;min-height:42px;font-size:13px;background:#f0f5fc;color:#143561;overflow-wrap:anywhere}
  #aiCompact:after{content:"設定・残り枠 ▾";white-space:nowrap;font-size:12px}
  #aiCompact[aria-expanded=true]:after{content:"閉じる ▴"}

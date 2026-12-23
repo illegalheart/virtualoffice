@@ -210,7 +210,7 @@ async function openAIChat(){
   </div><div id=aiThread role=log></div>
   <small id=aiNotice></small>
   <form id=aiSend><div id=aiPreview hidden><img alt="送信予定の画像"><button type=button>画像を外す</button></div>
-   <textarea rows=2 maxlength=4000 id=aiPrompt required aria-label="質問" placeholder="質問を入力（Ctrl＋Enterで送信）"></textarea>
+   <textarea rows=1 maxlength=4000 id=aiPrompt required aria-label="質問" placeholder="質問を入力（Ctrl＋Enterで送信）"></textarea>
    <div class=aiHeader><button type=button id=aiAttach>＋ 画像</button><input hidden type=file accept="image/png,image/jpeg,image/webp" id=aiFile>
     <small role=status id=aiStatus></small><button class=primary>送信</button></div>
   </form></section>`)
@@ -248,7 +248,7 @@ async function openAIChat(){
  function removePhoto(){image='';preview.hidden=true;preview.querySelector('img').removeAttribute('src');photo.value=''}
  function reset(){
   removePhoto();turns=[];input.value='';status.textContent=''
-  saved=null;readOnly=false;form.hidden=false
+  saved=null;readOnly=false;form.hidden=false;input.style.height=''
   const m=model()
   answerLabel=m.label;tools()
   const picture=!!m.generate
@@ -311,7 +311,10 @@ async function openAIChat(){
  attach.onclick=()=>photo.click()
  function busy(state){
   for(const el of [select,clear,archive,temp,...form.elements,...panel.querySelectorAll('.aiModes button')])el.disabled=state
-  if(!state&&panel.isConnected)tools()
+  if(!state&&panel.isConnected){
+   tools()
+   input.dispatchEvent(new Event('input'))
+  }
  }
  photo.onchange=async()=>{
   const file=photo.files[0]

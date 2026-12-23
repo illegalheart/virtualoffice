@@ -354,6 +354,11 @@ def build_assets():
     app=resource("signin.js")+"\n"+app
     app=app.replace("AbortSignal.timeout(10000)", "AbortSignal.timeout(op==='aiAsk'?55000:10000)")
     app=app.replace("else spacePacket(m)","else if(m.type==='aiBudget')aiBudgetUpdate(m);else spacePacket(m)")
+    app=app.replace("box.scrollTop=0;paint()}", "box.scrollTop=0;paint();chatWindow()}")
+    assert app.count("paint();chatWindow()")==1
+    app=app.replace("field.value='';field.focus()", "field.value='';field.dispatchEvent(new Event('input'));field.focus()")
+    app=app.replace("&&$('msg'))$('msg').value=''", "&&$('msg')){$('msg').value='';$('msg').dispatchEvent(new Event('input'))}")
+    app=resource("chat-window.js")+"\n"+app
     app=resource("markdown-it-15.2.0.min.js")+"\n"+resource("ai-history.js")+"\n"+resource("ai.js")+"\n"+app
     app=resource("layout.js")+"\n"+app
     for old,new in [
@@ -373,7 +378,7 @@ def build_assets():
     # A new catalog needs a new script URL even behind a caching proxy.
     page = open(os.path.join(TEAM, "index.html"), encoding="utf-8").read()
     version = hashlib.sha256(app.encode()).hexdigest()[:16]
-    styles = open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css") + resource("operations.css") + resource("desktop.css") + resource("extras.css") + resource("layout.css") + resource("ai.css")
+    styles = open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css") + resource("operations.css") + resource("desktop.css") + resource("extras.css") + resource("layout.css") + resource("ai.css") + resource("chat-window.css")
     css_version = hashlib.sha256(styles.encode()).hexdigest()[:16]
     page = page.replace("href=style.css>", f'href="style.css?v={css_version}">')
     assert page.count("src=app.js>") == 1
