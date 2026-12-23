@@ -10,16 +10,34 @@
 #unreadBell:hover,#unreadBell:focus-visible{background:#ffe0e4;border-color:#d12032}
 #unreadBell span{position:absolute;right:-5px;top:-6px;min-width:18px;padding:0 4px;background:#c7162c;border-radius:12px;color:white;font:bold 11px/18px system-ui;box-shadow:0 0 0 2px white}
 
-.mailTabs{display:flex;gap:6px;margin-bottom:10px}
-.mailTabs button{flex:1}
-.mailTabs [aria-pressed=true]{background:#173665;color:white}
-#mailList{margin:12px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
-#mailList .conversation{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 10px;margin:0;text-align:left;background:#f4f8ff;border:1px solid #dae6f7;padding:13px;color:#152d53}
-#mailList .conversation:hover,#mailList .conversation:focus-visible{background:#e0f6f2;border-color:#129b8a}
-.conversation strong,.conversation span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.conversation span{font-weight:400;color:#455778}
-.conversation div{font-size:12px;text-align:right}
-.conversation b{background:#c7162c;border-radius:15px;padding:2px 7px;color:white}
+#box[open]:has(#mailList){--chatColumn:720px;gap:6px}
+#box #mailQuery{width:100%;min-height:40px;padding:9px 14px;font-size:16px;margin:0;background:#f3f6fb;border:1px solid transparent;border-radius:12px}
+#mailQuery::placeholder{font-size:14px}
+#box #mailQuery:focus{border-color:#6590d5;background:white}
+.mailTabs{display:flex;gap:4px;border-bottom:1px solid #e3e9f3}
+#box .mailTabs button{flex:1;padding:10px 0;font-size:13px;white-space:nowrap;color:#526580;background:none;border:0;border-bottom:3px solid transparent;border-radius:0}
+#box .mailTabs [aria-pressed=true]{border-color:var(--accent,#315bb7);color:var(--accent,#315bb7);font-weight:700}
+#mailList{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+#mailList .conversation{display:grid;align-items:center;grid-template-columns:42px minmax(0,1fr) auto;gap:3px 10px;width:100%;text-align:left;background:white;border:0;border-bottom:1px solid #eaf0f7;border-radius:0;padding:11px 5px;color:#152d53;line-height:1.45}
+#mailList .conversation:hover,#mailList .conversation:focus-visible{background:#f2f6fc;border-radius:10px}
+#mailList .conversation:focus-visible{outline-offset:-2px}
+#mailList .mailAvatar{grid-row:1/3;width:42px;height:42px;display:grid;place-items:center;background:#e9f0ff;border-radius:14px;overflow:hidden}
+#mailList .mailAvatar canvas{width:30px;height:40px;image-rendering:pixelated}
+#mailList .mailGroup{background:#dff6ef;color:#107362}
+#mailList strong,#mailList .mailPreview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mailList strong{font-size:14px;font-weight:600}
+#mailList .mailPreview{font-size:13px;color:#62718a;font-weight:400}
+#mailList .hasUnread strong{font-weight:750}
+#mailList .hasUnread .mailPreview{color:#243d60;font-weight:550}
+#mailList time,#mailList .mailCounts{color:#647590;font-size:11px;text-align:right;font-weight:500}
+#mailList .mailCounts b{display:inline-block;text-align:center;min-width:19px;border-radius:20px;background:#cc3047;color:white;padding:0 5px;line-height:19px}
+#mailList p{text-align:center;color:#647590;margin:12vh 0}
+#box .mailBack{flex:none;font-size:13px;padding:6px 8px}
+@media(max-width:380px){
+ #box .mailBack{padding:5px;font-size:12px}
+ #box:has(.mailBack)>.row h2{font-size:14px}
+ #mailList .conversation{padding-inline:1px;column-gap:8px}
+}
 
 .chatBody{white-space:pre-wrap;overflow-wrap:anywhere}
 .chatEdit{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}

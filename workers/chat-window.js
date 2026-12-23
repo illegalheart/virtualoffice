@@ -1,6 +1,6 @@
 // Each dialog starts expanded. Resizing keeps the current form and scroll position.
 function chatWindow(){
- const feed=box.querySelector('#thread,#groupFeed,#aiThread')
+ const feed=box.querySelector('#thread,#groupFeed,#aiThread,#mailList')
  if(!feed)return
  const title=box.firstElementChild
  const size=document.createElement('button')
@@ -18,6 +18,8 @@ function chatWindow(){
   setSize(size.getAttribute('aria-pressed')!=='true')
   if(bottom)feed.scrollTop=feed.scrollHeight
  }
+ syncChatViewport()
+ if(feed.id==='mailList')return
  const input=box.querySelector('#msg,#roomText,#aiPrompt')
  if(feed.id==='thread'){
   const composer=document.createElement('div')
@@ -33,7 +35,6 @@ function chatWindow(){
  }
  input.addEventListener('input',fit)
  input.addEventListener('focus',fit)
- syncChatViewport()
 }
 function syncChatViewport(){
  const viewport=window.visualViewport

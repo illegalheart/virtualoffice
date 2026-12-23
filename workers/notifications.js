@@ -148,7 +148,7 @@ function refreshUnread(){
  }
  checkChimes(direct,group)
  const count=direct.length+group.length,bell=$('unreadBell')
- $('inbox').textContent='受信箱'+(direct.length?' ●':'')
+ $('inbox').textContent='受信箱'+(count?' ●':'')
  if(box.open&&$('mailList'))renderMail()
  if(box.open&&$('unreadList'))renderUnread()
  bell.hidden=!count
@@ -192,15 +192,26 @@ function showAvailable(ids){
  if(people.length===1)go(people[0].id)
  else modal('連絡できるメンバー',rows(people))
 }
-function inbox(kind='direct',query=''){
- modal('受信箱',`<div class="mailTabs"><button id=directTab>個人</button><button id=groupTab>グループ</button></div>
- <input class=wide id=mailQuery type=search aria-label="会話を検索" placeholder="名前・グループ名・本文で検索">
- <div id=mailList></div><small>個人と所属グループの直近各100件を検索できます。</small>`)
- $('mailQuery').value=query
- $('mailQuery').oninput=()=>renderMail()
- $('directTab').onclick=()=>renderMail('direct')
- $('groupTab').onclick=()=>renderMail('group')
+function inbox(kind='all',query='',scroll=0){
+ modal('受信箱',`<input id=mailQuery type=search aria-label="会話を検索" placeholder="名前・グループ名・本文で検索" autocomplete=off>
+ <div class=mailTabs role=group aria-label="会話の絞り込み">
+  <button id=allTab>すべて</button><button id=unreadTab>未読</button>
+  <button id=directTab>個人</button><button id=groupTab>グループ</button>
+ </div>
+ <div id=mailList aria-label="会話一覧"></div>`)
+ const list=$('mailList'),field=$('mailQuery')
+ field.value=query
+ field.oninput=()=>{renderMail();list.scrollTop=0}
+ for(const type of ['all','unread','direct','group'])$(type+'Tab').onclick=()=>{
+  renderMail(type);list.scrollTop=0
+ }
  renderMail(kind)
+ list.scrollTop=scroll
+}
+function mailTime(time){
+ const date=new Date(time),now=new Date()
+ if(date.toDateString()===now.toDateString())return date.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})
+ return date.toLocaleDateString('ja-JP',{year:date.getFullYear()===now.getFullYear()?undefined:'numeric',month:'numeric',day:'numeric'})
 }
 function renderMail(kind=$('mailList')?.dataset.kind){
  const list=$('mailList')
@@ -210,8 +221,8 @@ function renderMail(kind=$('mailList')?.dataset.kind){
  const {direct,group}=unreadMessages()
  const threads=new Map()
  function collect(m,id,label,isGroup){
-  const sender=person(m.src)
-  if(q&&![label,myLabel(sender),sender?.name,sender?.nick,m.deleted?'':m.body].some(s=>norm(s).includes(q)))return
+  const sender=person(m.src),peer=isGroup?null:person(id)
+  if(q&&![label,peer?.name,peer?.nick,myLabel(sender),sender?.name,sender?.nick,m.deleted?'':m.body].some(s=>norm(s).includes(q)))return
   const key=(isGroup?'g':'d')+id
   const item=threads.get(key)
   if(item){item.matches++;return}
@@ -222,30 +233,46 @@ function renderMail(kind=$('mailList')?.dataset.kind){
   collect(m,id,myLabel(p)||(p?.nick?p.nick+'（'+p.name+'）':p?.name||'削除済み'),false)
  }
  for(const m of [...groupItems()].reverse())collect(m,me().g,groups[me().g],true)
- const all=[...threads.values()]
- for(const [type,name] of [['direct','個人'],['group','グループ']]){
-  const tab=$(type+'Tab')
-  tab.textContent=name+' ('+all.filter(t=>t.isGroup===(type==='group')).length+')'
-  tab.setAttribute('aria-pressed',kind===type)
- }
- list.replaceChildren()
+ const all=[...threads.values()].sort((a,b)=>b.m.t-a.m.t)
+ const unreadCount=all.reduce((n,t)=>n+t.unread,0)
+ $('unreadTab').textContent='未読'+(unreadCount?' '+unreadCount:'')
+ for(const type of ['all','unread','direct','group'])$(type+'Tab').setAttribute('aria-pressed',kind===type)
+ const scroll=list.scrollTop,active=list.contains(document.activeElement)?document.activeElement.dataset.key:null
+ const rows=document.createDocumentFragment()
  for(const {id,label,m,isGroup,unread,matches} of all){
-  if(isGroup!==(kind==='group'))continue
+  if(kind==='unread'?!unread:kind!=='all'&&isGroup!==(kind==='group'))continue
   const row=document.createElement('button')
-  row.className='wide mail conversation'
-  const author=m.src===uid?'自分：':isGroup?display(person(m.src))+'：':''
-  row.innerHTML='<strong>'+esc(label)+'</strong><small>'+new Date(m.t).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+'</small><span>'+esc(author+(m.deleted?'（削除済み）':m.body))+'</span><div>'+(q?matches+'件 ':'')+(unread?'<b>'+unread+' 未読</b>':'')+'</div>'
+  row.dataset.key=(isGroup?'g':'d')+id
+  row.className='conversation'+(unread?' hasUnread':'')
+  const peer=isGroup?null:person(id)
+  const author=m.src===uid?'自分：':isGroup&&person(m.src)?display(person(m.src))+'：':''
+  const preview=m.deleted?'削除済みのメッセージ':m.kind?.startsWith('image:')?'ボード画像':(m.kind==='note'?'📌 ':'')+m.body
+  const icon=isGroup?skinGlyph('people'):peer&&!peer.deleted?sprite(peer):skinGlyph('mail')
+  row.innerHTML='<span class="mailAvatar'+(isGroup?' mailGroup':'')+'" aria-hidden=true>'+icon+'</span>'+
+   '<strong>'+esc(label)+'</strong><time>'+mailTime(m.t)+'</time>'+
+   '<span class=mailPreview>'+esc(author+preview)+'</span><span class=mailCounts>'+
+   (q&&matches>1?matches+'件 ':'')+(unread?'<b aria-label="未読'+unread+'件">'+unread+'</b>':'')+'</span>'
+  if(row.querySelector('canvas'))draw(row.querySelector('canvas'),peer)
   row.onclick=()=>{
+   const position=list.scrollTop
    if(isGroup)openGroupPost(id,m.id)
    else openDirect(id,m.id)
    const back=document.createElement('button')
+   back.className='mailBack'
    back.textContent='‹ 受信箱'
-   back.onclick=()=>inbox(kind,query)
+   back.onclick=()=>inbox(kind,query,position)
    box.querySelector('.row').prepend(back)
   }
-  list.append(row)
+  rows.append(row)
  }
- if(!list.childElementCount)list.textContent=q?'一致する会話がありません':'まだ会話がありません'
+ list.replaceChildren(rows)
+ if(!list.childElementCount){
+  const empty=document.createElement('p')
+  empty.textContent=q?'一致する会話がありません':kind==='unread'?'未読の会話はありません':'まだ会話がありません'
+  list.append(empty)
+ }
+ if(active)list.querySelector('[data-key="'+active+'"]')?.focus({preventScroll:true})
+ list.scrollTop=scroll
 }
 
 // Keep the editor outside the periodically refreshed message list.

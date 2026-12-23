@@ -76,7 +76,7 @@ function setupLayout(){
  room.before(center);center.append(bar,room)
  const dock=document.createElement('nav')
  dock.id='layoutDock'
- dock.append(button('dockHome','オフィス','home',()=>openView(me().g)),button('dockMail','受信箱','mail',inbox.bind(null,'direct','')),button('dockPeople','メンバー','people',()=>searchPeople(false)),button('dockMore','その他','menu',()=>{
+ dock.append(button('dockHome','オフィス','home',()=>openView(me().g)),button('dockMail','受信箱','mail',()=>inbox()),button('dockPeople','メンバー','people',()=>searchPeople(false)),button('dockMore','その他','menu',()=>{
   body.classList.remove('detailOpen');body.classList.toggle('drawerOpen')
  }))
  body.append(dock)
