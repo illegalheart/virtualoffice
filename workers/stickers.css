@@ -19,6 +19,10 @@ dialog.stampPicker[open]{
 .stampPicker .stampHead button{border:none;background:transparent;font-size:21px;padding:3px 10px;color:inherit}
 .stampPicker nav{overflow-x:auto;justify-content:flex-start;padding:3px}
 .stampPicker nav button{flex:1 0 auto;padding:8px 14px;white-space:nowrap}
+@media(min-height:480px){
+ dialog.stampPicker[open] nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));max-height:96px;overflow:auto}
+ .stampPicker nav button{padding:8px 2px;font-size:13px}
+}
 .stampPicker nav button[aria-pressed=true],.stampPicker .stampFoot button.primary{background:var(--accent,#3754bb);color:white;border-color:transparent}
 .stampPicker .stampFoot{font-size:13px}
 .stampPicker .stampFoot button{padding:9px 22px;white-space:nowrap}
