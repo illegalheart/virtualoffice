@@ -159,7 +159,7 @@ function arrangeOfficeDock(){
  const extra=document.createElement('div')
  extra.className='reactionPop'
  extra.hidden=true
- Array.from(quick.querySelectorAll('button')).forEach((b,i)=>(i<4?reactions:extra).append(b))
+ Array.from(quick.querySelectorAll('button:not(.stampOpen)')).forEach((b,i)=>(i<4?reactions:extra).append(b))
  for(const b of Array.from(reactions.children).reverse()){
   const copy=b.cloneNode(true);copy.className='narrowEmote';copy.onclick=()=>b.click();extra.prepend(copy)
  }

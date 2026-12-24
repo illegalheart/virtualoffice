@@ -342,6 +342,7 @@ function phraseMenu(field,anchor){
  }
  if(anchor)anchor.append(sel)
  else field.before(sel)
+ if(['msg','roomText','speech'].includes(field.id)||field.form?.id==='areaSend')addStickerButton(sel,field)
 }
 async function savePhrases(items){
  if(items.length>30||new Set(items).size!==items.length){toast('重複または件数を確認してください');return false}

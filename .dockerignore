@@ -13,6 +13,7 @@ workers/**
 !workers/fortune/
 !workers/fortune/**
 !workers/desktop-regions.json
+!workers/stickers.json
 !workers/worker/
 workers/worker/**
 !workers/worker/main.js

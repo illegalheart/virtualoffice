@@ -199,12 +199,18 @@ function drawingUI(grant=null){
  chooseColor(0)
  const log=$('inkLog'),history=$('inkHistory'),send=$('inkSend'),message=$('inkMessage')
  phraseMenu(message)
+ addStickerButton(send.querySelector('.phraseMenu'),message,async body=>{
+  const r=await api('meetingChat',{room,body})
+  host.addChat(r.message)
+  log.scrollTop=log.scrollHeight
+  return true
+ })
  const chat=new Map()
  function showChat(bottom=false){
   const follow=bottom||!host.classList.contains('history')||log.scrollHeight-log.clientHeight-log.scrollTop<12
   const sorted=Array.from(chat.values()).sort((a,b)=>a.id-b.id)
   for(const row of sorted.slice(0,-100))chat.delete(row.id)
-  log.innerHTML=sorted.slice(-100).map(m=>'<div><time title="'+opTime(m.at)+'">'+new Date(m.at).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})+'</time><b>'+colleague(m.author)+'</b><span>'+esc(m.body)+'</span>'+(!grant?'<button data-forward="'+m.id+'">転送</button>':'')+'</div>').join('')||'<small>まだ発言はありません</small>'
+  log.innerHTML=sorted.slice(-100).map(m=>'<div><time title="'+opTime(m.at)+'">'+new Date(m.at).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})+'</time><b>'+colleague(m.author)+'</b><span>'+stickerMarkup(m.body)+'</span>'+(!grant?'<button data-forward="'+m.id+'">転送</button>':'')+'</div>').join('')||'<small>まだ発言はありません</small>'
   if(follow)log.scrollTop=log.scrollHeight
  }
  log.onclick=e=>{const m=chat.get(+e.target.dataset.forward);if(m&&!grant)shareRoom(m)}
@@ -228,7 +234,7 @@ function drawingUI(grant=null){
  }
  send.onsubmit=async e=>{
   e.preventDefault()
-  const btn=send.querySelector('button'),body=message.value
+  const btn=send.querySelector('.primary'),body=message.value
   if(btn.disabled||!body.trim())return
   await opRun(async()=>{
    const r=await api('meetingChat',{room,body})

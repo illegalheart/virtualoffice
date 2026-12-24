@@ -246,7 +246,7 @@ function renderMail(kind=$('mailList')?.dataset.kind){
   row.className='conversation'+(unread?' hasUnread':'')
   const peer=isGroup?null:person(id)
   const author=m.src===uid?'自分：':isGroup&&person(m.src)?display(person(m.src))+'：':''
-  const preview=m.deleted?'削除済みのメッセージ':m.kind?.startsWith('image:')?'ボード画像':(m.kind==='note'?'📌 ':'')+m.body
+  const preview=stickerItems.has(m.body)&&!m.deleted?'スタンプ・'+stickerItems.get(m.body).label:m.deleted?'削除済みのメッセージ':m.kind?.startsWith('image:')?'ボード画像':(m.kind==='note'?'📌 ':'')+m.body
   const icon=isGroup?skinGlyph('people'):peer&&!peer.deleted?sprite(peer):skinGlyph('mail')
   row.innerHTML='<span class="mailAvatar'+(isGroup?' mailGroup':'')+'" aria-hidden=true>'+icon+'</span>'+
    '<strong>'+esc(label)+'</strong><time>'+mailTime(m.t)+'</time>'+

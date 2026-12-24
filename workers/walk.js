@@ -81,7 +81,7 @@ function spacePacket(m){
    const bar=room.querySelector('.talkBar')
    const line=document.createElement('div')
    line.dataset.speaker=m.id
-   line.textContent=display(person(m.id))+'　'+text
+   renderSpeech(line,text,display(person(m.id))+'　')
    bar?.prepend(line)
    setTimeout(()=>line.remove(),speechDuration)
   }
@@ -133,7 +133,7 @@ function showWords(a,message){
  if(left<=0)return
  const line=document.createElement('span')
  line.className='speech'
- line.textContent=message.text
+ renderSpeech(line,message.text)
  a.el.querySelector('.bubble').append(line)
  a.el.classList.add('talking')
  a.message=message
@@ -176,7 +176,7 @@ function mountTalk(anchor,last,hint,allowNear){
   if(allowNear)$('nearby').checked=!!last?.near
   if(last?.focus)input.focus({preventScroll:true})
   const say=text=>text&&sendSpace('say',{text,near:!!$('nearby')?.checked})
-  bar.querySelectorAll('.quick button').forEach(btn=>btn.onclick=()=>say(btn.textContent))
+  bar.querySelectorAll('.quick button:not(.stampOpen)').forEach(btn=>btn.onclick=()=>say(btn.textContent))
   if(!allowNear&&areaKey()){
    const btn=document.createElement('button')
    btn.className='areaButton';btn.type='button'
@@ -252,7 +252,7 @@ function mountSpace(sh,joined,occ){
 }
 const walkingKeys={arrowleft:[-1,0],a:[-1,0],arrowright:[1,0],d:[1,0],arrowup:[0,-1],w:[0,-1],arrowdown:[0,1],s:[0,1]}
 document.addEventListener('keydown',e=>{
- if(!floorLive?.active||!floorLive.joined||box.open||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.target.closest('input,textarea,select,[contenteditable]'))return
+ if(!floorLive?.active||!floorLive.joined||box.open||document.querySelector('.stampPicker[open]')||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.target.closest('input,textarea,select,[contenteditable]'))return
  const k=e.key.toLowerCase()
  if(k==='enter'&&!e.repeat&&!e.target.closest('button,a')){e.preventDefault();$('speech').focus();return}
  if(floorLive.office)return
@@ -343,7 +343,7 @@ function areaLine(id,text,ms){
  if(!box.open||!feed||feed.dataset.key!==areaKey()||ms<=0)return
  const row=document.createElement('div')
  row.dataset.speaker=id
- row.textContent=display(person(id))+'　'+text
+ renderSpeech(row,text,display(person(id))+'　')
  feed.append(row)
  feed.scrollTop=feed.scrollHeight
  setTimeout(()=>row.remove(),ms)

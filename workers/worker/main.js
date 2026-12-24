@@ -2928,6 +2928,18 @@ export default {
       return new Response(ASSETS["index.html"].replace("<title>",iconLinks+"<title>"), {
         headers: { ...base, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
       });
+    const sticker=/^\/stickers\/([a-z0-9-]+)\.webp$/.exec(path);
+    if(sticker && Object.hasOwn(ASSETS.stickers,sticker[1])){
+      const encoded=ASSETS.stickers[sticker[1]];
+      let bytes;
+      if(Uint8Array.fromBase64)bytes=Uint8Array.fromBase64(encoded);
+      else{
+        const binary=atob(encoded);
+        bytes=new Uint8Array(binary.length);
+        for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+      }
+      return new Response(bytes,{headers:{...base,"Content-Type":"image/webp","Cache-Control":"private, max-age=604800"}});
+    }
     if(path==="/desktop-atlas")
       return new Response(ASSETS["desktop-atlas"],{headers:{...base,"Content-Type":"text/plain; charset=us-ascii","Cache-Control":"private, max-age=31536000, immutable"}});
     if (path === "/app.js" || path === "/style.css")

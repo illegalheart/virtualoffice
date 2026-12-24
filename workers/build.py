@@ -12,6 +12,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import sys
 
@@ -73,8 +74,8 @@ async function start(){"""),
     # --- メッセージ編集・削除 (編集済み/削除済みが分かる表示) ---
     ("function message(m){return '<div class=\"quote '+(m.src===uid?'mine':'')+'\"><small>'+esc(person(m.src).name)+' ・ '+new Date(m.t).toLocaleString('ja-JP')+'</small><br>'+(m.kind==='note'?'📌 ':'')+esc(m.body)+'</div>'}",
      """function msgMeta(m){return !m.deleted&&m.edited?' <span title="'+new Date(m.edited).toLocaleString('ja-JP')+'に編集">（編集済み）</span>':''}
-function msgBody(m){if(!m.deleted&&m.kind?.startsWith('image:'))return '<button onclick="opRun(()=>showBoardImage('+m.id+'))">📋 ボード画像を開く</button>';return m.deleted?'<span style="color:#8a94a6;font-style:italic">このメッセージは削除されました</span>':'<span class=chatBody>'+esc(m.body)+'</span>'}
-function msgActions(kind,m){if(!m.deleted&&m.src===uid&&(m.kind==='forward'||m.kind?.startsWith('image:')))return '<button onclick="deleteMsg(&quot;dm&quot;,'+m.id+')">削除</button>';return m.src===uid&&!m.deleted?'<div style="text-align:right"><button type=button style="padding:5px 12px;font-size:13px" onclick="editMsg(\\''+kind+'\\','+m.id+')">編集</button> <button style="padding:2px 10px;font-size:12px" onclick="deleteMsg(\\''+kind+'\\','+m.id+')">削除</button></div>':''}
+function msgBody(m){if(!m.deleted&&stickerItems.has(m.body))return stickerMarkup(m.body);if(!m.deleted&&m.kind?.startsWith('image:'))return '<button onclick="opRun(()=>showBoardImage('+m.id+'))">📋 ボード画像を開く</button>';return m.deleted?'<span style="color:#8a94a6;font-style:italic">このメッセージは削除されました</span>':'<span class=chatBody>'+esc(m.body)+'</span>'}
+function msgActions(kind,m){if(!m.deleted&&m.src===uid&&stickerItems.has(m.body))return '<div style="text-align:right"><button type=button onclick="deleteMsg(&quot;'+kind+'&quot;,'+m.id+')">削除</button></div>';if(!m.deleted&&m.src===uid&&(m.kind==='forward'||m.kind?.startsWith('image:')))return '<button onclick="deleteMsg(&quot;dm&quot;,'+m.id+')">削除</button>';return m.src===uid&&!m.deleted?'<div style="text-align:right"><button type=button style="padding:5px 12px;font-size:13px" onclick="editMsg(\\''+kind+'\\','+m.id+')">編集</button> <button style="padding:2px 10px;font-size:12px" onclick="deleteMsg(\\''+kind+'\\','+m.id+')">削除</button></div>':''}
 async function deleteMsg(kind,id){if(!confirm('このメッセージを削除しますか？\\n削除したことは相手にも表示されます。'))return;await action(kind==='group'?'deleteGroup':'deleteMessage',{id},false)}
 function message(m,actions){return '<div class="quote '+(m.src===uid?'mine':'')+'"><small>'+esc(person(m.src).name)+' ・ '+new Date(m.t).toLocaleString('ja-JP')+msgMeta(m)+'</small><br>'+(m.kind==='note'&&!m.deleted?'📌 ':'')+msgBody(m)+(actions?msgActions('dm',m):'')+'</div>'}"""),
     ("t.innerHTML=data.messages.filter(m=>m.src===chatId||m.dst===chatId).map(message).join('')",
@@ -361,6 +362,19 @@ def build_assets():
     assert app.count("paint();chatWindow()")==1
     app=app.replace("field.value='';field.focus()", "field.value='';field.dispatchEvent(new Event('input'));field.focus()")
     app=app.replace("&&$('msg'))$('msg').value=''", "&&$('msg')){$('msg').value='';$('msg').dispatchEvent(new Event('input'))}")
+    stickers=json.loads(resource("stickers.json"))
+    sheets={}
+    for pack in stickers["packs"]:
+        key=pack["id"]
+        assert re.fullmatch("[a-z0-9-]+",key) and key not in sheets
+        labels=pack.get("labels",stickers["labels"])
+        assert len(labels)==16 and all(isinstance(t,str) and t for t in labels)
+        with open(os.path.join(ROOT,"art","sticker-"+key+".webp"),"rb") as f:
+            sheet=f.read()
+        assert sheet[:4]==b"RIFF" and sheet[8:12]==b"WEBP"
+        sheets[key]=base64.b64encode(sheet).decode("ascii")
+        pack["version"]=hashlib.sha256(sheet).hexdigest()[:16]
+    app=resource("stickers.js").replace("/*STICKERS*/{}",json.dumps(stickers,ensure_ascii=False))+"\n"+app
     app=resource("chat-window.js")+"\n"+app
     app=resource("markdown-it-15.2.0.min.js")+"\n"+resource("ai-history.js")+"\n"+resource("ai.js")+"\n"+app
     app=resource("layout.js")+"\n"+app
@@ -381,13 +395,14 @@ def build_assets():
     # A new catalog needs a new script URL even behind a caching proxy.
     page = open(os.path.join(TEAM, "index.html"), encoding="utf-8").read()
     version = hashlib.sha256(app.encode()).hexdigest()[:16]
-    styles = open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css") + resource("operations.css") + resource("desktop.css") + resource("extras.css") + resource("layout.css") + resource("ai.css") + resource("chat-window.css")
+    styles = open(os.path.join(TEAM, "style.css"), encoding="utf-8").read() + resource("navigation.css") + resource("walk.css") + resource("notifications.css") + resource("collaboration.css") + resource("operations.css") + resource("desktop.css") + resource("extras.css") + resource("layout.css") + resource("ai.css") + resource("chat-window.css") + resource("stickers.css")
     css_version = hashlib.sha256(styles.encode()).hexdigest()[:16]
     page = page.replace("href=style.css>", f'href="style.css?v={css_version}">')
     assert page.count("src=app.js>") == 1
     page = page.replace("src=app.js>", f'src="app.js?v={version}">')
     return {
         **icons,
+        "stickers":sheets,
         "tarotTemplate":resource("fortune/spread.html"),
         "tarotArt":{k:["data:image/png;base64,"+base64.b64encode(open(os.path.join(ROOT,"fortune",k,str(i)+".png"),"rb").read()).decode("ascii") for i in range(23)] for k in ("tarot","business","classic")},
         "index.html": page,

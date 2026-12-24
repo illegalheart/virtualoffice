@@ -654,6 +654,14 @@ for (const [path,headers] of [["/",{}],["/",{Cookie:gateCookie}],["/visit",{}]])
   eq("icons on "+path,html.includes("/favicon.ico?v=1")&&html.includes("/apple-touch-icon.png?v=1"),true);
 }
 const gated = (path) => worker.fetch(new Request(ORIGIN + path, { headers: { Cookie: gateCookie } }), env);
+const packs=JSON.parse(readFileSync(new URL("./stickers.json",import.meta.url),"utf8")).packs;
+for(const {id} of packs){
+  const path="/stickers/"+id+".webp";
+  eq(id+" sticker gated",(await worker.fetch(new Request(ORIGIN+path),env)).status,401);
+  const sheet=await gated(path+"?v=test");
+  eq(id+" sticker image",[sheet.status,sheet.headers.get("content-type")],[200,"image/webp"]);
+  eq(id+" sticker exact",Buffer.from(await sheet.arrayBuffer()).equals(readFileSync(new URL("./art/sticker-"+id+".webp",import.meta.url))),true);
+}
 res = await gated("/");
 eq("GET / with gate 200 html", [res.status, (await res.text()).includes("ドットオフィス")], [200, true]);
 const entry=await (await gated("/")).text();
