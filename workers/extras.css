@@ -1,11 +1,34 @@
-dialog:has(#inkRoom),dialog:has(#fortunePanel){width:1000px;padding:16px;max-height:94dvh}
-dialog:has(#fortunePanel){width:780px}
+dialog:has(#inkRoom){width:1000px;padding:16px;max-height:94dvh}
+#box[open]:has(#fortunePanel){
+ position:fixed;inset:0;margin:0;width:100%;max-width:100vw;height:100vh;height:100dvh;max-height:none;
+ border:0;border-radius:0;box-sizing:border-box;display:flex;flex-direction:column;overflow:auto;
+ padding:max(6px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))
+}
+html:has(#box[open] #fortunePanel){overflow:hidden}
+#box:has(#fortunePanel)>.row h2{margin:0;font-size:19px}
+#fortunePanel{flex:1;min-height:180px;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr) auto;column-gap:8px}
+#box #fortunePanel nav{max-width:320px;flex-wrap:nowrap}
+#fortunePanel .fortuneHead:last-child,#fortuneBody{grid-column:1/-1}
+#fortunePanel .fortuneHead:last-child{margin-bottom:0;flex-wrap:nowrap}
+#privacy{min-width:0;overflow-wrap:anywhere}
+#offerShare{flex:none}
+#fortuneBody{overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+#fortuneBody:not(:has(iframe)){width:min(100%,820px);margin-inline:auto;max-height:100%}
+@media(max-width:680px){
+ #fortunePanel .fortuneHead:first-of-type small{display:none}
+ #fortunePanel #deckStyle{width:112px;padding-inline:3px}
+ #fortunePanel #privacy{font-size:12px}
+}
+@media(max-height:500px){
+ #box #fortunePanel :is(nav,.fortuneHead){margin-block:3px}
+ #box #fortunePanel :is(button,select){padding-block:4px}
+}
 #fortunePanel nav,.inkBar,.fortuneHead,#inkForm:not([hidden]){display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:9px 0}
 #fortunePanel nav button{flex:1;white-space:nowrap}
 #fortunePanel button,#inkRoom button,#deckStyle,#inkColor{font-size:14px;padding:8px 12px}
 #fortunePanel [aria-pressed=true],#inkRoom [aria-pressed=true]{color:white;background:#183767;border-color:#183767}
 .fortuneHead{justify-content:space-between}
-#fortuneBody iframe{display:block;width:100%;border:none;border-radius:14px;height:clamp(270px,57dvh,680px);background:#0f1e36}
+#fortuneBody iframe{display:block;width:100%;border:none;border-radius:14px;height:100%;background:#0f1e36}
 #inkStatus{margin-left:auto;color:#006956}
 #inkForm textarea{flex:1;min-width:170px;font-size:16px}
 .inkScroll{overflow:auto;border:1px solid #c2d2e7;border-radius:12px;margin:8px 0}
@@ -16,6 +39,6 @@ dialog:has(#fortunePanel){width:780px}
 #inkRoom #ink{max-width:none;height:auto}
 @media(max-width:660px){
  #fortunePanel button,#inkRoom button,#deckStyle,#inkColor{padding:7px;font-size:13px}
- dialog:has(#inkRoom),dialog:has(#fortunePanel){padding:10px;max-width:98vw}
+ dialog:has(#inkRoom){padding:10px;max-width:98vw}
  .inkScroll{max-height:50dvh}
 }

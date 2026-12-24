@@ -23,7 +23,7 @@ label.q{display:block;text-align:left;font-size:13px;letter-spacing:1px;margin-b
 .ghost-btn{background:transparent;color:#f4f1e9;border:2px solid #e8b64c;border-radius:999px;padding:9px 26px;font-size:14px;font-weight:bold;letter-spacing:1px;cursor:pointer;font-family:inherit;margin:4px}
 #status{font-size:15px;letter-spacing:1px;min-height:24px;margin:10px 0 2px;color:#ffd97a;text-shadow:2px 2px 0 #0f1e36}
 /* やり直しボタン: 連打する中央〜下部を避け、画面右上に小さく固定 */
-#againBtn{position:fixed;top:10px;right:10px;z-index:80;background:rgba(15,30,54,.75);color:rgba(244,241,233,.85);border:1.5px solid rgba(232,182,76,.6);border-radius:999px;padding:6px 14px;font-size:12px;letter-spacing:1px;cursor:pointer;font-family:inherit}
+#againBtn{position:relative;margin:0 auto 8px;z-index:80;background:rgba(15,30,54,.75);color:rgba(244,241,233,.85);border:1.5px solid rgba(232,182,76,.6);border-radius:999px;padding:6px 14px;font-size:12px;letter-spacing:1px;cursor:pointer;font-family:inherit}
 #againBtn:hover{color:#ffd97a;border-color:#e8b64c}
 /* 右回しマゼマゼ */
 #mazeWrap{display:none;max-width:640px;margin:8px auto}
@@ -59,7 +59,7 @@ label.q{display:block;text-align:left;font-size:13px;letter-spacing:1px;margin-b
 /* スプレッド配置 */
 #stage{display:none;position:relative;margin:8px auto;max-width:760px;width:100%}
 #stage.one{height:min(430px,118vw)}#stage.three{height:min(360px,92vw)}#stage.celtic{height:min(740px,196vw)}
-.slot{position:absolute;transform:translate(-50%,-50%);text-align:center}
+.slot{position:absolute;display:grid;justify-items:center;transform:translate(-50%,-50%);text-align:center}
 .slot .ph{border:2px dashed rgba(232,182,76,.55);border-radius:10px;background:rgba(18,41,92,.45);display:flex;align-items:center;justify-content:center;color:rgba(244,241,233,.75);font-size:12px;letter-spacing:1px;padding:4px}
 .slot .poslabel{font-size:12px;color:#ffd97a;letter-spacing:1px;margin-top:5px;text-shadow:2px 2px 0 #0f1e36;white-space:nowrap}
 .slot .poslabel small{display:block;color:rgba(244,241,233,.75);font-size:10px;letter-spacing:0}
@@ -100,7 +100,15 @@ label.q{display:block;text-align:left;font-size:13px;letter-spacing:1px;margin-b
 #summary p{line-height:1.85;font-size:15px;margin:7px 0}
 .note{opacity:.75;font-size:13px;margin-top:18px;line-height:1.7}
 .hidden{display:none!important}
+body{overflow-wrap:anywhere;overscroll-behavior:contain}
 @media (max-width:560px){
+ body{padding:12px 8px 24px}
+ h1{font-size:19px;letter-spacing:1px;padding:0}
+ .panel{padding:12px}
+ .spread-btn{max-width:none;flex-basis:100%;padding:8px}
+ #stage.celtic .poslabel{white-space:normal;width:17vw;letter-spacing:0}
+ #stage.celtic .poslabel small{display:none}
+ #mazeArea{height:min(105vw,65vh)}
  .tcard .plate .nm{font-size:10px}.slot .poslabel{font-size:11px}
  .mazecard{width:52px}
  #deckPile{width:104px}
@@ -119,7 +127,7 @@ label.q{display:block;text-align:left;font-size:13px;letter-spacing:1px;margin-b
 
 <section class=panel id=setup>
  <label class=q for=question>占いたいことを入力（任意）</label>
- <input id=question maxlength=80 placeholder="例：今日の仕事は？／この企画はうまくいく？" autocomplete=off>
+ <input id=question maxlength=80 placeholder="例：今日の仕事は？" autocomplete=off>
  <div class=spreads id=spreads></div>
  <p style="margin:14px 0 4px"><button class=big-btn id=startBtn>カードを混ぜて占う</button></p>
 </section>
@@ -338,11 +346,11 @@ function doCut(){
 function showStage(){
  const s=SPREADS[spreadKey],stage=$('stage');
  stage.className=spreadKey;stage.style.display='block';stage.innerHTML='';
- const cw=Math.min(s.cw,innerWidth*(spreadKey==='celtic'?0.155:0.27));
+ const cw='min('+s.cw+'px,'+(spreadKey==='celtic'?'15vw':spreadKey==='one'?'46vw':'25vw')+')';
  s.pos.forEach((p,i)=>{
   const slot=document.createElement('div');slot.className='slot';slot.id='slot'+i;
   slot.style.left=p.x+'%';slot.style.top=p.y+'%';slot.style.zIndex=p.rot?5:2;
-  slot.innerHTML=`<div class=ph style="width:${cw}px;aspect-ratio:120/210">${i+1}</div>
+  slot.innerHTML=`<div class=ph style="width:${cw};aspect-ratio:120/210">${i+1}</div>
    <div class=poslabel>${p.label}<small>${p.sub}</small></div>`;
   stage.appendChild(slot);});
 }
@@ -363,11 +371,11 @@ function drawTop(){
  if(drawn>=s.pos.length)$('deckLabel').textContent='引き終わりました';
  else updateDrawStatus();
  const slot=$('slot'+posIdx),ph=slot.querySelector('.ph');
- const cw=ph.offsetWidth;
+ const cw=ph.style.width;
  const place=()=>{
   ph.remove();
   const tc=document.createElement('div');tc.className='tcard waiting';
-  tc.style.width=cw+'px';tc.style.aspectRatio='120/210';
+  tc.style.width=cw;tc.style.aspectRatio='120/210';
   if(pos.rot)tc.style.transform=`rotate(${pos.rot}deg)`;
   tc.innerHTML=cardHTML(entry);
   tc.onclick=()=>flip(posIdx);
